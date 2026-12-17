@@ -14,7 +14,7 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
   driver and version, USB location, virtual COM port, drive and volume label, firmware version and build
   (from DETAILS.TXT), board (from MBED.HTM) and USB interfaces. The card stays open until another probe is
   hovered (or ×, Esc, click elsewhere). “Automatic” uses the first probe found; the serial can also be typed in.
-- **Connection**: optionally via the ST-LINK server (shared with the IDE, port 7184), access port
+- **Connection**: via the ST-LINK server by default (shared with the IDE, port 7184), or USB directly, access port
   (e.g. 1 for STM32H7/H5), poll interval.
 - **RTT search**: RAM start address and search range in KB.
 - **Channels**: which up channel is shown (or all) and which down channel data is sent to.
@@ -42,13 +42,17 @@ The script builds a static libusb for mingw once, then the exe
 (`src-tauri/target/x86_64-pc-windows-gnu/release/strtt-gui.exe` + `WebView2Loader.dll`).
 
 Linux (for development): `sudo apt install libwebkit2gtk-4.1-dev libusb-1.0-0-dev`, then `cd src-tauri && cargo run`.
-With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes.
+With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect talks to a simulated target
+(`STRTT_GUI_DEMO=crash` simulates a crashing core).
 
 ## Layout
 - `src-tauri/strtt/` – strtt core (upstream commit in `UPSTREAM.txt`); small changes are marked `strtt-gui:`
-  (log callback instead of stderr, empty serial allowed, destructor only closes opened probes).
+  (log callback instead of stderr, empty serial allowed, destructor only closes opened probes,
+  RTT control block validated before every access so a target reset cannot corrupt memory).
   `strtt_ffi.cpp` is the C interface for Rust.
-- `src-tauri/src/core.rs` – Rust wrapper around the core, `main.rs` – connect/reconnect loop,
+- `src-tauri/src/worker.rs` – every connection attempt runs in a worker process (the same exe started with
+  `--rtt-worker`). If the C/C++ core crashes, only the worker dies and the GUI reconnects.
+- `src-tauri/src/core.rs` – Rust wrapper around the core, `main.rs` – GUI side and connect/reconnect loop,
   `stlink.rs` – ST-LINK detection (Windows: cfgmgr32 + drive serial numbers).
 - `ui/` – user interface (plain HTML/CSS/JS, no build step).
 

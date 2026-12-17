@@ -259,6 +259,31 @@ int StRtt::getRttBuffSize(uint32_t index, uint32_t *sizeRead, uint32_t *sizeWrit
  * @param bufferDesc
  * @return true if bufferDesc.pBuffer..+SizeOfBuffer is safe to index into this->_memory
  */
+// strtt-gui: sanity check of the control block copy in _memory
+bool StRtt::isControlBlockValid() const
+{
+    const SEGGER_RTT_CB *cb = this->_rtt_info.pRttDescription;
+    if (!cb || this->_memory.empty())
+        return false;
+    if (strncmp(cb->acID, "SEGGER RTT", 10) != 0)
+        return false;
+    if (cb->MaxNumUpBuffers > 32 || cb->MaxNumDownBuffers > 32)
+        return false;
+    uint64_t cnt = (uint64_t)cb->MaxNumUpBuffers + cb->MaxNumDownBuffers;
+    uint64_t end = (uint64_t)this->_rtt_info.offset + sizeof(SEGGER_RTT_CB) + sizeof(SEGGER_RTT_BUFFER) * cnt;
+    if (end > this->_memory.size())
+        return false;
+    for (uint64_t i = 0; i < cnt; i++)
+    {
+        const SEGGER_RTT_BUFFER &b = cb->buffDesc[i];
+        if (b.SizeOfBuffer == 0)
+            continue;
+        if (!this->isBufferAddressValid(b) || b.RdOff >= b.SizeOfBuffer || b.WrOff >= b.SizeOfBuffer)
+            return false;
+    }
+    return true;
+}
+
 bool StRtt::isBufferAddressValid(const SEGGER_RTT_BUFFER &bufferDesc) const
 {
     if (bufferDesc.pBuffer < ramStart)
@@ -278,6 +303,15 @@ int StRtt::readRtt()
     START_TS;
 
     // 1. read rtt desc
+    // strtt-gui: the control block lives in target RAM and can contain anything after a target
+    // reset (e.g. when the IDE ends a debug session). Validate it before and after every read so
+    // garbage never makes us write past _memory; an invalid block ends the connection (reconnect
+    // then searches the RTT block again) instead of crashing the application.
+    if (!this->isControlBlockValid())
+    {
+        STOP_TS;
+        return ERROR_FAIL;
+    }
     uint32_t start = this->_rtt_info.offset;
     unsigned int buffersCnt = this->_rtt_info.pRttDescription->MaxNumUpBuffers + this->_rtt_info.pRttDescription->MaxNumDownBuffers;
     uint32_t size = sizeof(SEGGER_RTT_CB) + sizeof(SEGGER_RTT_BUFFER) * buffersCnt;
@@ -286,6 +320,12 @@ int StRtt::readRtt()
     {
         STOP_TS;
         return ret;
+    }
+    if (!this->isControlBlockValid())
+    {
+        LOG_ERROR("RTT control block changed or is corrupt (target reset?)");
+        STOP_TS;
+        return ERROR_FAIL;
     }
 
     // establish memory range which we have to read
@@ -334,7 +374,13 @@ int StRtt::readRtt()
 
     // 5. Read memory
     // ret = stlink_usb_layout_api.read_mem(this->_handle, start + RAM_START, -1, size, &this->_memory[start]);
-    ret = stlink_usb_layout_api.read_mem(this->_handle, start + ramStart, -1, ((size / 4) * 4) + 4, &this->_memory[start]);
+    {
+        // strtt-gui: never read past the end of _memory (the +4 rounding could overflow it)
+        uint32_t len = ((size / 4) * 4) + 4;
+        if ((uint64_t)start + len > this->_memory.size())
+            len = (uint32_t)(this->_memory.size() - start);
+        ret = stlink_usb_layout_api.read_mem(this->_handle, start + ramStart, -1, len, &this->_memory[start]);
+    }
     if (ret < 0)
     {
         STOP_TS;
@@ -444,7 +490,16 @@ int StRtt::writeRtt(int buffIndex, std::vector<uint8_t> *buffer)
 {
     START_TS;
 
+    // strtt-gui: only write to an existing, sane down buffer
+    if (!this->isControlBlockValid())
+        return ERROR_FAIL;
+    if (buffIndex < 0 || (uint32_t)buffIndex >= this->_rtt_info.pRttDescription->MaxNumDownBuffers)
+        return -2000; // down channel does not exist on the target
     SEGGER_RTT_BUFFER *pRing = &this->_rtt_info.pRttDescription->buffDesc[buffIndex + this->_rtt_info.pRttDescription->MaxNumUpBuffers];
+    if (pRing->SizeOfBuffer == 0)
+        return -2000;
+    if (_wrMemory.size() && _wrMemory.size() != pRing->SizeOfBuffer)
+        _wrMemory.clear(); // buffer changed: take a new snapshot
     unsigned int WrOff = pRing->WrOff; // Position of next item to be written by host. Must be volatile since it may be modified by host.
     // unsigned int RdOff = pRing->RdOff; // Position of next item to be read by target (down-buffer).
 

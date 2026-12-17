@@ -125,6 +125,7 @@ private:
     int readRttEx(uint32_t index);
     unsigned _GetAvailWriteSpace(SEGGER_RTT_BUFFER *pRing);
     bool isBufferAddressValid(const SEGGER_RTT_BUFFER &bufferDesc) const;
+    bool isControlBlockValid() const; // strtt-gui
 
     // special ramStart
     uint32_t ramStart;

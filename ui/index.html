@@ -33,8 +33,8 @@
       </div>
       <input id="manualSerial" class="mono" data-key="manualSerial" placeholder="Enter serial number" spellcheck="false" hidden
         data-tip="Serial number of the ST-LINK to use, e.g. 066EFF303435554157105544.">
-      <label class="check" data-tip="Connect through the ST-LINK server instead of USB directly. Use this to share the probe with a running debug session in your IDE (enable “Shared ST-LINK” there)."><input type="checkbox" id="tcp" data-key="tcp"> Connect via ST-LINK server (shared with IDE)</label>
-      <div id="tcpPortRow" hidden>
+      <label class="check" data-tip="Connect through the ST-LINK server instead of USB directly. Use this to share the probe with a running debug session in your IDE (enable “Shared ST-LINK” there)."><input type="checkbox" id="tcp" data-key="tcp" checked> Connect via ST-LINK server (shared with IDE)</label>
+      <div id="tcpPortRow">
         <label for="tcpPort">Server port</label>
         <input id="tcpPort" type="number" min="1" max="65535" data-key="tcpPort" value="7184"
           data-tip="TCP port of the ST-LINK server. The default is 7184.">

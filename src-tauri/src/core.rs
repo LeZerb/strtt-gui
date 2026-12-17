@@ -2,7 +2,6 @@
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::Mutex;
-use tauri::AppHandle;
 
 type DataCb = unsafe extern "C" fn(ctx: *mut c_void, channel: c_int, data: *const u8, len: usize);
 type LogHookFn = unsafe extern "C" fn(level: c_int, text: *const c_char);
@@ -88,8 +87,9 @@ impl Drop for Rtt {
     }
 }
 
-// Meldungen des Kerns landen über diesen Hook in der GUI.
-static LOG_APP: Mutex<Option<AppHandle>> = Mutex::new(None);
+// Messages of the core are passed to this sink (the worker forwards them to the GUI).
+type Sink = Box<dyn Fn(String) + Send>;
+static LOG_SINK: Mutex<Option<Sink>> = Mutex::new(None);
 // Während eines Verbindungsversuchs werden Meldungen gepuffert, damit sich wiederholende
 // Fehlversuche das Terminal nicht fluten.
 static LOG_BUF: Mutex<Option<Vec<String>>> = Mutex::new(None);
@@ -121,15 +121,15 @@ unsafe extern "C" fn log_hook(level: c_int, text: *const c_char) {
         buf.push(line);
         return;
     }
-    if let Some(app) = LOG_APP.lock().unwrap().as_ref() {
-        crate::log(app, "strtt", line);
+    if let Some(sink) = LOG_SINK.lock().unwrap().as_ref() {
+        sink(line);
     }
 }
 
 pub struct LogHook;
 impl LogHook {
-    pub fn install(app: AppHandle) -> LogHook {
-        *LOG_APP.lock().unwrap() = Some(app);
+    pub fn install(sink: impl Fn(String) + Send + 'static) -> LogHook {
+        *LOG_SINK.lock().unwrap() = Some(Box::new(sink));
         unsafe { strtt_set_log_hook(Some(log_hook)) };
         LogHook
     }
@@ -137,6 +137,6 @@ impl LogHook {
 impl Drop for LogHook {
     fn drop(&mut self) {
         unsafe { strtt_set_log_hook(None) };
-        *LOG_APP.lock().unwrap() = None;
+        *LOG_SINK.lock().unwrap() = None;
     }
 }

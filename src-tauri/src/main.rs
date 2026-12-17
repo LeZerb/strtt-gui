@@ -1,34 +1,19 @@
-// strtt GUI: RTT-Terminal für ST-LINK mit integriertem strtt-Kern und Auto-Reconnect.
+// strtt GUI: RTT terminal for ST-LINK with built-in strtt core and auto-reconnect.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod core;
 mod stlink;
+mod worker;
 
-use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use serde::Serialize;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
-
-#[derive(Deserialize, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct ConnectConfig {
-    serial: String,
-    tcp: bool,
-    tcp_port: u16,
-    ap: u8,
-    ram_start: u32,
-    ram_kb: u32,
-    interval_ms: u64,
-    log_level: i32,
-    down_channel: i32,
-    auto_reconnect: bool,
-    retry_ms: u64,
-    /// 0 = aus. Sonst: Neu verbinden, wenn so lange keine Daten vom Target kamen.
-    watchdog_s: u64,
-}
+use worker::{ConnectConfig, Event};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +25,7 @@ struct StatusEvent {
 
 #[derive(Serialize, Clone)]
 struct LogEvent {
-    level: &'static str, // info | warn | error | strtt
+    level: String, // info | warn | error | strtt
     text: String,
 }
 
@@ -58,11 +43,17 @@ struct StatsEvent {
     tx_bytes: u64,
 }
 
+/// Connection to the worker process of the current attempt
+#[derive(Default)]
+struct Link {
+    stdin: Option<ChildStdin>,
+    connected: bool,
+}
+
 struct Session {
     cfg: Arc<Mutex<ConnectConfig>>,
     stop: Arc<AtomicBool>,
-    tx: Arc<Mutex<VecDeque<u8>>>,
-    connected: Arc<AtomicBool>,
+    link: Arc<Mutex<Link>>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -71,8 +62,8 @@ struct AppState {
     session: Mutex<Option<Session>>,
 }
 
-pub(crate) fn log(app: &AppHandle, level: &'static str, text: impl Into<String>) {
-    let _ = app.emit("rtt-log", LogEvent { level, text: text.into() });
+fn log(app: &AppHandle, level: &str, text: impl Into<String>) {
+    let _ = app.emit("rtt-log", LogEvent { level: level.into(), text: text.into() });
 }
 
 fn status(app: &AppHandle, state: &'static str, attempt: u32, message: impl Into<String>) {
@@ -93,119 +84,107 @@ fn sleep_interruptible(stop: &AtomicBool, ms: u64) {
     }
 }
 
-/// Eine Verbindung: öffnen, RTT suchen, lesen/schreiben bis Fehler, Stop oder Watchdog.
-/// Rückgabe: (war verbunden, Grund für das Ende; None = durch Disconnect)
-fn run_once(app: &AppHandle, cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<VecDeque<u8>>,
-            connected: &AtomicBool) -> (bool, Option<String>) {
-    core::buffer_logs();
-    core::set_debug_level(cfg.log_level);
-    core::set_serial(&cfg.serial);
-    let mut rtt = match core::Rtt::new(cfg.ram_start, cfg.ap) {
-        Some(r) => r,
-        None => return (false, Some("could not create the strtt core".into())),
+fn write_cmd(stdin: &mut ChildStdin, cmd: &worker::Command) -> std::io::Result<()> {
+    let line = serde_json::to_string(cmd).map_err(std::io::Error::other)?;
+    writeln!(stdin, "{line}")?;
+    stdin.flush()
+}
+
+fn spawn_worker() -> std::io::Result<Child> {
+    let exe = std::env::current_exe()?;
+    let mut cmd = Command::new(exe);
+    cmd.arg(worker::WORKER_ARG).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd.spawn()
+}
+
+/// One connection attempt in a worker process. Returns (was connected, reason, buffered core logs).
+fn run_attempt(app: &AppHandle, cfg: &ConnectConfig, stop: &AtomicBool, link: &Arc<Mutex<Link>>)
+               -> (bool, Option<String>, Vec<String>) {
+    let mut child = match spawn_worker() {
+        Ok(c) => c,
+        Err(e) => return (false, Some(format!("could not start the RTT worker ({e})")), vec![]),
     };
-    if let Err(e) = rtt.open(cfg.tcp, cfg.tcp_port) {
-        return (false, Some(format!("could not open the ST-LINK ({})", core::err_text(e))));
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    if let Err(e) = serde_json::to_string(cfg).map_err(std::io::Error::other)
+        .and_then(|l| writeln!(stdin, "{l}").and_then(|_| stdin.flush())) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return (false, Some(format!("could not talk to the RTT worker ({e})")), vec![]);
     }
-    if stop.load(Ordering::SeqCst) {
-        return (false, None);
-    }
-    if let Err(e) = rtt.find(cfg.ram_kb) {
-        return (false, Some(format!("RTT control block not found ({})", core::err_text(e))));
-    }
+    *link.lock().unwrap() = Link { stdin: Some(stdin), connected: false };
 
-    // Beim (Neu-)Verbinden nichts Altes hinterherschicken
-    tx.lock().unwrap().clear();
-    connected.store(true, Ordering::SeqCst);
-    for l in core::take_logs() {
-        log(app, "strtt", l);
-    }
-    status(app, "connected", 0, "Connected");
-    log(app, "info", "Connected.");
-
-    let mut last_data = Instant::now();
-    let mut stats_at = Instant::now();
-    let (mut rx_total, mut tx_total) = (0u64, 0u64);
-    let (mut cyc_sum, mut cyc_n) = (0f64, 0u32);
-
-    let reason = loop {
-        if stop.load(Ordering::SeqCst) {
-            break None;
-        }
-        let t0 = Instant::now();
-        let mut got = 0usize;
-        if let Err(e) = rtt.read(|ch, data| {
-            got += data.len();
-            let _ = app.emit("rtt-data", DataEvent { ch, bytes: data.to_vec() });
-        }) {
-            break Some(format!("read error ({})", core::err_text(e)));
-        }
-        if got > 0 {
-            last_data = Instant::now();
-            rx_total += got as u64;
-        }
-
-        // Ausstehende Sendedaten so weit schreiben, wie der Puffer im Target Platz hat
-        let pending: Vec<u8> = tx.lock().unwrap().iter().copied().collect();
-        if !pending.is_empty() {
-            match rtt.write(cfg.down_channel, &pending) {
-                Err(e) => break Some(format!("write error ({})", core::err_text(e))),
-                Ok(n) => {
-                    let mut q = tx.lock().unwrap();
-                    let n = n.min(q.len());
-                    q.drain(..n);
-                    tx_total += n as u64;
+    // Read the worker's events in a thread; the result is its final message (if any)
+    let app_r = app.clone();
+    let link_r = link.clone();
+    let reader = thread::spawn(move || {
+        let link = link_r;
+        let mut ended = None;
+        let mut was_connected = false;
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            match serde_json::from_str::<Event>(&line) {
+                Ok(Event::Connected) => {
+                    was_connected = true;
+                    link.lock().unwrap().connected = true;
+                    status(&app_r, "connected", 0, "Connected");
+                    log(&app_r, "info", "Connected.");
                 }
+                Ok(Event::Log { level, text }) => log(&app_r, &level, text),
+                Ok(Event::Data { ch, bytes }) => {
+                    let _ = app_r.emit("rtt-data", DataEvent { ch, bytes });
+                }
+                Ok(Event::Stats { cycle_ms, rx_bytes, tx_bytes }) => {
+                    let _ = app_r.emit("rtt-stats", StatsEvent { cycle_ms, rx_bytes, tx_bytes });
+                }
+                Ok(Event::Ended { was_connected, reason, logs }) => ended = Some((was_connected, reason, logs)),
+                Err(_) => {}
             }
         }
+        (was_connected, ended)
+    });
 
-        cyc_sum += t0.elapsed().as_secs_f64() * 1000.0;
-        cyc_n += 1;
-        if stats_at.elapsed() >= Duration::from_millis(500) {
-            let _ = app.emit("rtt-stats", StatsEvent { cycle_ms: cyc_sum / cyc_n as f64, rx_bytes: rx_total, tx_bytes: tx_total });
-            stats_at = Instant::now();
-            cyc_sum = 0.0;
-            cyc_n = 0;
+    // Wait for the worker to finish; on Disconnect ask it to stop, kill it if it does not react
+    let mut stop_sent: Option<Instant> = None;
+    let exit = loop {
+        if let Ok(Some(st)) = child.try_wait() {
+            break Some(st);
         }
-
-        if cfg.watchdog_s > 0 && last_data.elapsed() >= Duration::from_secs(cfg.watchdog_s) {
-            break Some(format!("no data from the target for {} s (watchdog)", cfg.watchdog_s));
-        }
-        sleep_interruptible(stop, cfg.interval_ms);
-    };
-    connected.store(false, Ordering::SeqCst);
-    drop(rtt); // schließt den ST-LINK
-    (true, reason)
-}
-
-/// Linux only, for UI tests (STRTT_GUI_DEMO=1): a simulated target that prints lines and echoes input.
-#[cfg(not(windows))]
-fn run_demo(app: &AppHandle, stop: &AtomicBool, tx: &Mutex<VecDeque<u8>>, connected: &AtomicBool) -> (bool, Option<String>) {
-    connected.store(true, Ordering::SeqCst);
-    status(app, "connected", 0, "Connected");
-    log(app, "info", "Connected (demo target).");
-    let start = Instant::now();
-    let mut n = 0u32;
-    while !stop.load(Ordering::SeqCst) {
-        let echo: Vec<u8> = tx.lock().unwrap().drain(..).collect();
-        if !echo.is_empty() {
-            let _ = app.emit("rtt-data", DataEvent { ch: 0, bytes: echo });
-        }
-        if start.elapsed() >= Duration::from_millis(700 * n as u64) {
-            let mut b = format!("tick {n}: temp=23.{n}C ").into_bytes();
-            b.extend_from_slice(&[0x00, 0x01, 0x7f, 0xc3, 0xa4, b'\r', b'\n']);
-            let _ = app.emit("rtt-data", DataEvent { ch: (n % 2) as i32, bytes: b });
-            n += 1;
+        if stop.load(Ordering::SeqCst) {
+            match stop_sent {
+                None => {
+                    if let Some(si) = link.lock().unwrap().stdin.as_mut() {
+                        let _ = write_cmd(si, &worker::Command::Stop);
+                    }
+                    stop_sent = Some(Instant::now());
+                }
+                Some(t) if t.elapsed() > Duration::from_secs(3) => {
+                    let _ = child.kill();
+                    break child.wait().ok();
+                }
+                _ => {}
+            }
         }
         thread::sleep(Duration::from_millis(20));
+    };
+    *link.lock().unwrap() = Link::default();
+    let (seen_connected, ended) = reader.join().unwrap_or((false, None));
+    match ended {
+        Some((was_connected, reason, logs)) => (was_connected, reason, logs),
+        None if stop.load(Ordering::SeqCst) => (seen_connected, None, vec![]),
+        None => {
+            let code = exit.and_then(|s| s.code()).map(|c| format!("0x{:X}", c as u32)).unwrap_or_else(|| "?".into());
+            (seen_connected, Some(format!("the ST-LINK core crashed (exit code {code})")), vec![])
+        }
     }
-    connected.store(false, Ordering::SeqCst);
-    (true, None)
 }
 
-fn supervise(app: AppHandle, shared_cfg: Arc<Mutex<ConnectConfig>>, stop: Arc<AtomicBool>, tx: Arc<Mutex<VecDeque<u8>>>,
-             connected: Arc<AtomicBool>) {
-    let _hook = core::LogHook::install(app.clone());
+fn supervise(app: AppHandle, shared_cfg: Arc<Mutex<ConnectConfig>>, stop: Arc<AtomicBool>, link: Arc<Mutex<Link>>) {
     let mut attempt: u32 = 0;
     let mut last_fail: Option<String> = None;
     let mut last_cfg: Option<ConnectConfig> = None;
@@ -221,27 +200,16 @@ fn supervise(app: AppHandle, shared_cfg: Arc<Mutex<ConnectConfig>>, stop: Arc<At
         }
         attempt += 1;
         status(&app, "connecting", attempt, format!("Connecting (attempt {attempt}) …"));
-        #[cfg(not(windows))]
-        let (was_connected, reason) = if std::env::var_os("STRTT_GUI_DEMO").is_some() {
-            run_demo(&app, &stop, &tx, &connected)
-        } else {
-            run_once(&app, &cfg, &stop, &tx, &connected)
-        };
-        #[cfg(windows)]
-        let (was_connected, reason) = run_once(&app, &cfg, &stop, &tx, &connected);
+        let (was_connected, reason, buffered) = run_attempt(&app, &cfg, &stop, &link);
         if was_connected {
             attempt = 0;
             last_fail = None;
         }
         let stopped = stop.load(Ordering::SeqCst);
-        let buffered = core::take_logs();
         match reason {
-            Some(r) if !stopped && was_connected => {
-                log(&app, "error", format!("Connection lost: {r}."));
-                last_fail = None;
-            }
+            Some(r) if !stopped && was_connected => log(&app, "error", format!("Connection lost: {r}.")),
             Some(r) if !stopped => {
-                // Gleicher Fehler wie beim letzten Versuch: nicht erneut ausgeben
+                // Same error as in the previous attempt: do not report it again
                 if last_fail.as_deref() != Some(r.as_str()) {
                     for l in buffered {
                         log(&app, "strtt", l);
@@ -279,14 +247,13 @@ fn shutdown(state: &AppState) {
 async fn connect(app: AppHandle, state: State<'_, AppState>, cfg: ConnectConfig) -> Result<(), String> {
     shutdown(&state);
     let stop = Arc::new(AtomicBool::new(false));
-    let tx = Arc::new(Mutex::new(VecDeque::new()));
-    let connected = Arc::new(AtomicBool::new(false));
+    let link = Arc::new(Mutex::new(Link::default()));
     let cfg = Arc::new(Mutex::new(cfg));
     let handle = {
-        let (cfg, stop, tx, connected) = (cfg.clone(), stop.clone(), tx.clone(), connected.clone());
-        thread::spawn(move || supervise(app, cfg, stop, tx, connected))
+        let (cfg, stop, link) = (cfg.clone(), stop.clone(), link.clone());
+        thread::spawn(move || supervise(app, cfg, stop, link))
     };
-    *state.session.lock().unwrap() = Some(Session { cfg, stop, tx, connected, handle: Some(handle) });
+    *state.session.lock().unwrap() = Some(Session { cfg, stop, link, handle: Some(handle) });
     Ok(())
 }
 
@@ -312,15 +279,12 @@ fn update_config(state: State<'_, AppState>, cfg: ConnectConfig) -> Result<(), S
 fn send(state: State<'_, AppState>, data: Vec<u8>) -> Result<(), String> {
     let guard = state.session.lock().unwrap();
     let s = guard.as_ref().ok_or("Not connected.")?;
-    if !s.connected.load(Ordering::SeqCst) {
+    let mut link = s.link.lock().unwrap();
+    if !link.connected {
         return Err("Not connected.".into());
     }
-    let mut q = s.tx.lock().unwrap();
-    if q.len() + data.len() > 1 << 20 {
-        return Err("Send buffer full (the target does not read the down channel).".into());
-    }
-    q.extend(data);
-    Ok(())
+    let stdin = link.stdin.as_mut().ok_or("Not connected.")?;
+    write_cmd(stdin, &worker::Command::Tx { bytes: data }).map_err(|e| format!("Send failed: {e}"))
 }
 
 #[tauri::command]
@@ -329,6 +293,9 @@ async fn list_stlinks() -> Result<Vec<stlink::StLinkInfo>, String> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(worker::WORKER_ARG) {
+        worker::main();
+    }
     tauri::Builder::default()
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![connect, disconnect, send, update_config, list_stlinks])

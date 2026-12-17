@@ -18,6 +18,8 @@ const fields = [...document.querySelectorAll("[data-key]")];
 function loadSettings() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch (_) {}
+  // settings version 2: shared connection (ST-LINK server) is the new default, applied once
+  if ((s.ver || 1) < 2) { s.tcp = true; s.ver = 2; }
   for (const el of fields) {
     const v = s[el.dataset.key];
     if (v === undefined || (v === "" && el.tagName === "SELECT")) continue;
@@ -27,7 +29,7 @@ function loadSettings() {
   return s;
 }
 function saveSettings() {
-  const s = { collapsed: document.body.classList.contains("collapsed"), probe: ddValue };
+  const s = { ver: 2, collapsed: document.body.classList.contains("collapsed"), probe: ddValue };
   for (const el of fields) s[el.dataset.key] = el.type === "checkbox" ? el.checked : el.value;
   localStorage.setItem(STORE_KEY, JSON.stringify(s));
 }
@@ -579,6 +581,7 @@ function openDd() {
 function closeDd() {
   $("ddList").hidden = true;
   clearInterval(ddTimer);
+  hideCard(); // the info card only lives while the list is open
 }
 
 function fillCard(p) {
@@ -630,13 +633,9 @@ function hideCard() {
 }
 
 $("ddBtn").addEventListener("click", () => ($("ddList").hidden ? openDd() : closeDd()));
-$("ddBtn").addEventListener("mouseenter", () => {
-  const p = probes.find((x) => x.serial && x.serial === ddValue);
-  if (p) showCard(p, $("ddBtn"));
-});
 $("btnRefresh").addEventListener("click", refreshProbes);
 document.addEventListener("mousedown", (e) => {
-  if (!$("dd").contains(e.target) && !$("ddList").hidden) closeDd();
+  if (!$("dd").contains(e.target) && !$("flyout").contains(e.target) && !$("ddList").hidden) closeDd();
   hideTip();
   if (!$("flyout").hidden && !$("flyout").contains(e.target) && !$("dd").contains(e.target)) hideCard();
 });
@@ -692,6 +691,7 @@ document.addEventListener("wheel", hideTip, { passive: true });
 (async function init() {
   const s = loadSettings();
   setDd(s.probe || "auto");
+  saveSettings();
   setStatus("disconnected", "Disconnected");
   updateForm();
   await refreshProbes();
