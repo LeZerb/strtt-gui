@@ -97,6 +97,29 @@ function newLine(ts, cls) {
   r.lines++;
   return txt;
 }
+const BOX = "\u25A1"; // □ placeholder for non-printable bytes
+function asciiChar(b, keepTab) {
+  if (b >= 0x20 && b < 0x7f) return String.fromCharCode(b);
+  if (keepTab && b === 0x09) return "\t";
+  return BOX;
+}
+function hexRow(ts, cls, prefix, part) {
+  const txt = newLine(ts, cls);
+  const div = txt.parentNode;
+  if (prefix) div.insertBefore(document.createTextNode(prefix), txt);
+  const h = document.createElement("span");
+  h.className = "hex";
+  h.textContent = toHex(part).padEnd(47, " ");
+  const sep = document.createElement("span");
+  sep.className = "sep";
+  sep.textContent = " │ ";
+  const a = document.createElement("span");
+  a.className = "asc";
+  a.textContent = Array.from(part, (b) => asciiChar(b, false)).join("");
+  div.insertBefore(h, txt);
+  div.insertBefore(sep, txt);
+  div.insertBefore(a, txt);
+}
 function closeOpen() {
   r.openLine = null;
   r.openCh = null;
@@ -112,33 +135,42 @@ function renderEntry(e) {
     r.openCh = e.ch;
     if (hex) {
       closeOpen();
-      for (let i = 0; i < e.bytes.length; i += 16) {
-        const part = e.bytes.subarray(i, i + 16);
-        const ascii = Array.from(part, (b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : ".")).join("");
-        newLine(e.ts, "").data = prefix + toHex(part).padEnd(48, " ") + "  " + ascii;
-      }
+      for (let i = 0; i < e.bytes.length; i += 16) hexRow(e.ts, "", "  " + prefix, e.bytes.subarray(i, i + 16)); // "  " aligns with "» " of sent rows
       return;
     }
-    const dec = (r.decoders[e.ch] ||= new TextDecoder("utf-8"));
-    const text = dec.decode(e.bytes, { stream: true }).replace(/\r/g, "");
-    if (!text) return;
-    const parts = text.split("\n");
-    parts.forEach((p, i) => {
-      if (i > 0) closeOpen();
-      if (i === parts.length - 1 && p === "") return; // endet mit \n
+    // ASCII only: printable 0x20..0x7E as is, \n ends the line, \r is dropped, \t kept, everything else □
+    let line = "";
+    const emit = (txt) => {
+      if (!txt) return;
       if (!r.openLine) { r.openLine = newLine(e.ts, ""); r.openLine.appendData(prefix); }
-      r.openLine.appendData(p);
-    });
+      r.openLine.appendData(txt);
+    };
+    for (const b of e.bytes) {
+      if (b === 0x0a) {
+        emit(line);
+        line = "";
+        if (!r.openLine) { r.openLine = newLine(e.ts, ""); r.openLine.appendData(prefix); } // empty line
+        closeOpen();
+        continue;
+      }
+      if (b === 0x0d) continue;
+      line += asciiChar(b, true);
+    }
+    emit(line);
     return;
   }
   if (e.kind === "tx") {
     if (!$("optTx").checked) return;
     closeOpen();
-    newLine(e.ts, "tx").data = "» " + (hex ? toHex(e.bytes) : escapeBytes(e.bytes));
+    if (hex) {
+      for (let i = 0; i < e.bytes.length; i += 16) hexRow(e.ts, "tx", "» ", e.bytes.subarray(i, i + 16));
+    } else {
+      newLine(e.ts, "tx").data = "» " + escapeBytes(e.bytes);
+    }
     return;
   }
   if (e.kind === "log") {
-    if (e.level === "strtt" && !$("optLog").checked) return;
+    if (!$("optLog").checked) return; // "Messages" off: only target data and sent data remain
     closeOpen();
     const cls = e.level === "strtt" ? "log" : e.level;
     newLine(e.ts, cls).data = (e.level === "strtt" ? "ST-LINK: " : "— ") + e.text;
@@ -198,10 +230,8 @@ function selectedSerial() {
   return ddValue;
 }
 
-async function connect() {
-  updateForm();
-  if (!validate()) { sysLog("error", "Please fix the fields marked in red."); return; }
-  const cfg = {
+function buildCfg() {
+  return {
     serial: selectedSerial(),
     tcp: $("tcp").checked,
     tcpPort: parseInt($("tcpPort").value, 10) || 7184,
@@ -215,6 +245,27 @@ async function connect() {
     retryMs: Math.max(100, parseInt($("retryMs").value, 10) || 1000),
     watchdogS: Math.max(0, parseInt($("watchdogS").value, 10) || 0),
   };
+}
+
+// Settings changed while connected or retrying: hand them to the running session,
+// they are used from the next connection attempt on.
+let cfgTimer = null;
+function pushCfgSoon() {
+  if (connState === "disconnected") return;
+  clearTimeout(cfgTimer);
+  cfgTimer = setTimeout(async () => {
+    if (connState === "disconnected" || !validate()) return;
+    try {
+      await invoke("update_config", { cfg: buildCfg() });
+      sysLog("info", "Settings changed, they apply from the next connection attempt.");
+    } catch (err) { sysLog("error", String(err)); }
+  }, 600);
+}
+
+async function connect() {
+  updateForm();
+  if (!validate()) { sysLog("error", "Please fix the fields marked in red."); return; }
+  const cfg = buildCfg();
   const who = cfg.serial ? `ST-LINK ${cfg.serial}` : "first ST-LINK found";
   sysLog("info", `Connecting to ${who}${cfg.tcp ? " via ST-LINK server" : ""} …`);
   setStatus("connecting", "Connecting …");
@@ -335,6 +386,7 @@ $("txHex").addEventListener("keydown", (e) => {
 for (const el of fields) {
   el.addEventListener("input", () => { saveSettings(); updateForm(); });
   el.addEventListener("change", () => { saveSettings(); updateForm(); });
+  if (!el.id.startsWith("opt") && el.id !== "upCh" && el.id !== "eol") el.addEventListener("input", pushCfgSoon);
 }
 for (const id of ["optTs", "optHex", "optTx", "optLog", "upCh"]) $(id).addEventListener("change", rerender);
 
@@ -343,6 +395,7 @@ for (const id of ["optTs", "optHex", "optTx", "optLog", "upCh"]) $(id).addEventL
 // ---------------------------------------------------------------------------
 let probes = [];
 let ddValue = "auto";
+let prevDd = null;
 let cardFor = null;
 
 const short = (sn) => (sn.length > 14 ? sn.slice(0, 6) + "…" + sn.slice(-6) : sn);
@@ -359,6 +412,8 @@ function setDd(value) {
   ddValue = value;
   $("ddLabel").textContent = ddLabel();
   $("manualSerial").hidden = value !== "manual";
+  if (value !== prevDd) pushCfgSoon();
+  prevDd = value;
   const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
   s.probe = value;
   localStorage.setItem(STORE_KEY, JSON.stringify(s));
@@ -449,9 +504,17 @@ function fillCard(p) {
   if (p.serial) {
     const row = Object.assign(document.createElement("div"), { className: "row use" });
     const use = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Use this ST-LINK" });
-    use.addEventListener("click", () => { setDd(p.serial); closeDd(); });
+    use.addEventListener("click", () => { setDd(p.serial); closeDd(); hideCard(); });
     const copy = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Copy info" });
-    copy.addEventListener("click", () => navigator.clipboard.writeText(p.details.map(([k, v]) => `${k}: ${v}`).join("\n")));
+    copy.addEventListener("click", async () => {
+      // copy only: the current selection stays as it is
+      closeDd();
+      hideCard();
+      try {
+        await navigator.clipboard.writeText(p.details.map(([k, v]) => `${k}: ${v}`).join("\n"));
+        sysLog("info", `Info for ST-LINK ${p.serial} copied to the clipboard.`);
+      } catch (err) { sysLog("error", "Copy failed: " + err); }
+    });
     row.append(use, copy);
     f.appendChild(row);
   }

@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct ConnectConfig {
     serial: String,
@@ -59,6 +59,7 @@ struct StatsEvent {
 }
 
 struct Session {
+    cfg: Arc<Mutex<ConnectConfig>>,
     stop: Arc<AtomicBool>,
     tx: Arc<Mutex<VecDeque<u8>>>,
     connected: Arc<AtomicBool>,
@@ -177,17 +178,56 @@ fn run_once(app: &AppHandle, cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<
     (true, reason)
 }
 
-fn supervise(app: AppHandle, cfg: ConnectConfig, stop: Arc<AtomicBool>, tx: Arc<Mutex<VecDeque<u8>>>,
+/// Linux only, for UI tests (STRTT_GUI_DEMO=1): a simulated target that prints lines and echoes input.
+#[cfg(not(windows))]
+fn run_demo(app: &AppHandle, stop: &AtomicBool, tx: &Mutex<VecDeque<u8>>, connected: &AtomicBool) -> (bool, Option<String>) {
+    connected.store(true, Ordering::SeqCst);
+    status(app, "connected", 0, "Connected");
+    log(app, "info", "Connected (demo target).");
+    let start = Instant::now();
+    let mut n = 0u32;
+    while !stop.load(Ordering::SeqCst) {
+        let echo: Vec<u8> = tx.lock().unwrap().drain(..).collect();
+        if !echo.is_empty() {
+            let _ = app.emit("rtt-data", DataEvent { ch: 0, bytes: echo });
+        }
+        if start.elapsed() >= Duration::from_millis(700 * n as u64) {
+            let mut b = format!("tick {n}: temp=23.{n}C ").into_bytes();
+            b.extend_from_slice(&[0x00, 0x01, 0x7f, 0xc3, 0xa4, b'\r', b'\n']);
+            let _ = app.emit("rtt-data", DataEvent { ch: (n % 2) as i32, bytes: b });
+            n += 1;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    connected.store(false, Ordering::SeqCst);
+    (true, None)
+}
+
+fn supervise(app: AppHandle, shared_cfg: Arc<Mutex<ConnectConfig>>, stop: Arc<AtomicBool>, tx: Arc<Mutex<VecDeque<u8>>>,
              connected: Arc<AtomicBool>) {
     let _hook = core::LogHook::install(app.clone());
     let mut attempt: u32 = 0;
     let mut last_fail: Option<String> = None;
+    let mut last_cfg: Option<ConnectConfig> = None;
     loop {
         if stop.load(Ordering::SeqCst) {
             break;
         }
+        // Always take the latest settings, so changes made in the GUI apply to the next attempt
+        let cfg = shared_cfg.lock().unwrap().clone();
+        if last_cfg.as_ref() != Some(&cfg) {
+            last_fail = None; // new settings: report the next failure again
+            last_cfg = Some(cfg.clone());
+        }
         attempt += 1;
         status(&app, "connecting", attempt, format!("Connecting (attempt {attempt}) …"));
+        #[cfg(not(windows))]
+        let (was_connected, reason) = if std::env::var_os("STRTT_GUI_DEMO").is_some() {
+            run_demo(&app, &stop, &tx, &connected)
+        } else {
+            run_once(&app, &cfg, &stop, &tx, &connected)
+        };
+        #[cfg(windows)]
         let (was_connected, reason) = run_once(&app, &cfg, &stop, &tx, &connected);
         if was_connected {
             attempt = 0;
@@ -215,6 +255,7 @@ fn supervise(app: AppHandle, cfg: ConnectConfig, stop: Arc<AtomicBool>, tx: Arc<
             }
             _ => {}
         }
+        let cfg = shared_cfg.lock().unwrap().clone();
         if stopped || !cfg.auto_reconnect {
             break;
         }
@@ -240,11 +281,12 @@ async fn connect(app: AppHandle, state: State<'_, AppState>, cfg: ConnectConfig)
     let stop = Arc::new(AtomicBool::new(false));
     let tx = Arc::new(Mutex::new(VecDeque::new()));
     let connected = Arc::new(AtomicBool::new(false));
+    let cfg = Arc::new(Mutex::new(cfg));
     let handle = {
-        let (stop, tx, connected) = (stop.clone(), tx.clone(), connected.clone());
+        let (cfg, stop, tx, connected) = (cfg.clone(), stop.clone(), tx.clone(), connected.clone());
         thread::spawn(move || supervise(app, cfg, stop, tx, connected))
     };
-    *state.session.lock().unwrap() = Some(Session { stop, tx, connected, handle: Some(handle) });
+    *state.session.lock().unwrap() = Some(Session { cfg, stop, tx, connected, handle: Some(handle) });
     Ok(())
 }
 
@@ -254,6 +296,15 @@ async fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
         s.stop.store(true, Ordering::SeqCst);
     }
     shutdown(&state);
+    Ok(())
+}
+
+/// New settings while a session is running: used from the next connection attempt on.
+#[tauri::command]
+fn update_config(state: State<'_, AppState>, cfg: ConnectConfig) -> Result<(), String> {
+    if let Some(s) = state.session.lock().unwrap().as_ref() {
+        *s.cfg.lock().unwrap() = cfg;
+    }
     Ok(())
 }
 
@@ -280,7 +331,7 @@ async fn list_stlinks() -> Result<Vec<stlink::StLinkInfo>, String> {
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![connect, disconnect, send, list_stlinks])
+        .invoke_handler(tauri::generate_handler![connect, disconnect, send, update_config, list_stlinks])
         .on_window_event(|win, ev| {
             if let tauri::WindowEvent::Destroyed = ev {
                 use tauri::Manager;
