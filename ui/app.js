@@ -10,6 +10,33 @@ const STORE_KEY = "strtt-gui-settings-v3";
 // One delay for everything that appears when the pointer rests on something
 // (tooltips, the character magnifier)
 const HOVER_DELAY_MS = 2000;
+// Keep a position:fixed popup completely inside the window (shrinks it and lets it scroll if needed)
+const EDGE = 8;
+function clampFixed(el) {
+  el.style.maxWidth = `${window.innerWidth - 2 * EDGE}px`;
+  el.style.maxHeight = `${window.innerHeight - 2 * EDGE}px`;
+  const r = el.getBoundingClientRect();
+  const left = Math.max(EDGE, Math.min(r.left, window.innerWidth - r.width - EDGE));
+  const top = Math.max(EDGE, Math.min(r.top, window.innerHeight - r.height - EDGE));
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+}
+// Drop-down style popups (position:absolute below their anchor): open upwards when there is
+// more room above, and never taller than the room available
+function fitDropdown(el, anchor) {
+  el.style.top = ""; el.style.bottom = "";
+  const a = anchor.getBoundingClientRect();
+  const below = window.innerHeight - a.bottom - EDGE - 4, above = a.top - EDGE - 4;
+  el.style.maxHeight = "";
+  const want = el.scrollHeight;
+  if (want > below && above > below) {
+    el.style.top = "auto"; el.style.bottom = "calc(100% + 3px)";
+    el.style.maxHeight = `${Math.max(60, above)}px`;
+  } else {
+    el.style.maxHeight = `${Math.max(60, below)}px`;
+  }
+  el.style.overflowY = "auto";
+}
 const MAX_ENTRIES = 20000;   // gespeicherte Einträge (für Umschalten Text/Hex)
 const MAX_DOM_LINES = 8000;  // sichtbare Zeilen im Terminal
 
@@ -82,6 +109,11 @@ function updateForm() {
   $("stats").hidden = !$("cycle").checked;
   $("lbByteRow").hidden = $("lbMode").value !== "custom";
   $("lbFixedRow").hidden = $("lbMode").value !== "fixed";
+  // "First" ranges from 0 to length-1
+  const lbLen = Math.max(1, parseInt($("lbLen").value, 10) || 16);
+  $("lbFirst").max = String(lbLen - 1);
+  const lbFirst = parseInt($("lbFirst").value, 10);
+  if (Number.isFinite(lbFirst) && (lbFirst < 0 || lbFirst >= lbLen)) $("lbFirst").value = String(((lbFirst % lbLen) + lbLen) % lbLen);
   if (typeof toolbar !== "undefined") toolbar.layout();
 }
 
@@ -208,8 +240,7 @@ function lineBreak() {
   }
   if (mode === "fixed") {
     const len = Math.max(1, parseInt($("lbLen").value, 10) || 16);
-    let first = parseInt($("lbFirst").value, 10) || 0;
-    first = first <= 0 ? len : Math.min(first, len);
+    const first = (Math.max(0, parseInt($("lbFirst").value, 10) || 0) % len) || len;
     return { mode: "fixed", len, first, hide: [] };
   }
   return { mode: "none", hide: [] };
@@ -233,8 +264,7 @@ term.addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   const len = Math.max(1, parseInt($("lbLen").value, 10) || 16);
   const pos = parseInt(sp.dataset.pos, 10);
-  const first = pos % len || len;
-  $("lbFirst").value = String(first);
+  $("lbFirst").value = String(pos % len); // 0..len-1, 0 = full first line
   saveSettings();
   rerender();
 });
@@ -761,6 +791,7 @@ async function refreshProbes() {
 function openDd() {
   renderDdList();
   $("ddList").hidden = false;
+  fitDropdown($("ddList"), $("ddBtn"));
   refreshProbes();
 
 }
@@ -824,8 +855,8 @@ function showCard(p, anchor) {
   const sb = $("sidebar").getBoundingClientRect();
   const a = anchor.getBoundingClientRect();
   f.style.left = `${sb.right + 8}px`;
-  const top = Math.max(50, Math.min(a.top - 8, window.innerHeight - f.offsetHeight - 10));
-  f.style.top = `${top}px`;
+  f.style.top = `${a.top - 8}px`;
+  clampFixed(f); // small window: move it left/up as needed, it scrolls if it is still too large
 }
 function hideCard() {
   $("flyout").hidden = true;
@@ -840,7 +871,11 @@ document.addEventListener("mousedown", (e) => {
   if (!$("flyout").hidden && !$("flyout").contains(e.target) && !$("dd").contains(e.target)) hideCard();
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeDd(); hideCard(); } });
-window.addEventListener("resize", hideCard);
+window.addEventListener("resize", () => {
+  hideCard();
+  hideTip();
+  if (!$("ddList").hidden) fitDropdown($("ddList"), $("ddBtn"));
+});
 
 // ---------------------------------------------------------------------------
 // Tooltips: appear after 2 s hovering a control or its label
@@ -863,11 +898,14 @@ function hideTip() {
 }
 function placeTip() {
   const t = $("tooltip");
-  const x = Math.min(tipX + 12, window.innerWidth - t.offsetWidth - 8);
+  t.style.maxWidth = `${Math.min(320, window.innerWidth - 2 * EDGE)}px`;
+  t.style.left = "0px"; t.style.top = "0px"; // measure at its natural size first
+  const w = t.offsetWidth, h = t.offsetHeight;
   let y = tipY + 18;
-  if (y + t.offsetHeight > window.innerHeight - 8) y = tipY - t.offsetHeight - 10;
-  t.style.left = `${Math.max(8, x)}px`;
-  t.style.top = `${Math.max(8, y)}px`;
+  if (y + h > window.innerHeight - EDGE) y = tipY - h - 10; // no room below: above the pointer
+  t.style.left = `${Math.min(tipX + 12, window.innerWidth - w - EDGE)}px`;
+  t.style.top = `${y}px`;
+  clampFixed(t);
 }
 // Driven by every pointer movement (not only mouseover), so the tip also starts when the
 // pointer comes to rest on an element without crossing a boundary first.
@@ -949,9 +987,9 @@ document.addEventListener("wheel", () => { if (tipEl) hideTip(); }, { passive: t
     let left = c.rect.left + c.rect.width / 2 - w / 2;
     let top = c.rect.top - h - 6; // above the character
     if (top < 2) top = c.rect.bottom + 6; // no room above: below instead
-    left = Math.max(2, Math.min(left, window.innerWidth - w - 2));
     mag.style.left = left + "px";
     mag.style.top = top + "px";
+    clampFixed(mag);
   }
   let mx = -1, my = -1;
   function track() {
@@ -1018,7 +1056,11 @@ var toolbar = (() => {
   }
   function place() {
     const hb = btn.getBoundingClientRect(), pb = menu.offsetParent.getBoundingClientRect();
-    menu.style.left = Math.max(0, hb.left - pb.left) + "px";
+    menu.style.maxWidth = `${window.innerWidth - 2 * EDGE}px`;
+    // keep the right edge inside the window
+    const maxLeft = window.innerWidth - EDGE - menu.offsetWidth - pb.left;
+    menu.style.left = Math.max(EDGE - pb.left, Math.min(hb.left - pb.left, maxLeft)) + "px";
+    fitDropdown(menu, btn.closest(".head"));
   }
   btn.addEventListener("click", (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; if (!menu.hidden) place(); });
   document.addEventListener("mousedown", (e) => {
