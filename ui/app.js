@@ -1,0 +1,490 @@
+"use strict";
+
+const T = window.__TAURI__;
+const invoke = T.core.invoke;
+const listen = T.event.listen;
+
+const $ = (id) => document.getElementById(id);
+const term = $("term");
+const STORE_KEY = "strtt-gui-settings-v2";
+const MAX_ENTRIES = 20000;   // gespeicherte Einträge (für Umschalten Text/Hex)
+const MAX_DOM_LINES = 8000;  // sichtbare Zeilen im Terminal
+
+// ---------------------------------------------------------------------------
+// Einstellungen speichern / laden
+// ---------------------------------------------------------------------------
+const fields = [...document.querySelectorAll("[data-key]")];
+
+function loadSettings() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch (_) {}
+  for (const el of fields) {
+    const v = s[el.dataset.key];
+    if (v === undefined || (v === "" && el.tagName === "SELECT")) continue;
+    if (el.type === "checkbox") el.checked = !!v; else el.value = v;
+  }
+  if (s.collapsed) document.body.classList.add("collapsed");
+  return s;
+}
+function saveSettings() {
+  const s = { collapsed: document.body.classList.contains("collapsed"), probe: ddValue };
+  for (const el of fields) s[el.dataset.key] = el.type === "checkbox" ? el.checked : el.value;
+  localStorage.setItem(STORE_KEY, JSON.stringify(s));
+}
+
+// ---------------------------------------------------------------------------
+// Eingaben prüfen
+// ---------------------------------------------------------------------------
+const NUM = /^(0x[0-9a-f]+|\d+)$/i;
+function parseNum(str) {
+  str = str.trim();
+  return /^0x/i.test(str) ? parseInt(str.slice(2), 16) : parseInt(str, 10);
+}
+function validate() {
+  const ok = (id, re) => { const el = $(id); const bad = !re.test(el.value.trim()); el.classList.toggle("invalid", bad); return !bad; };
+  return [ok("ramstart", NUM), ok("ramsize", NUM), ok("ap", /^\d+$/), ok("interval", /^\d+$/), ok("tcpPort", /^\d+$/)].every(Boolean);
+}
+function updateForm() {
+  validate();
+  $("tcpPortRow").hidden = !$("tcp").checked;
+  $("stats").hidden = !$("cycle").checked;
+}
+
+// ---------------------------------------------------------------------------
+// Terminal
+// ---------------------------------------------------------------------------
+let entries = [];
+let pending = [];
+let rafQueued = false;
+let r = null; // Render-Zustand
+
+function resetRenderState() {
+  r = { decoders: {}, openLine: null, openCh: null, lines: 0 };
+}
+resetRenderState();
+
+const pad = (n, w = 2) => String(n).padStart(w, "0");
+function fmtTs(t) {
+  const d = new Date(t);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+}
+const hex2 = (b) => b.toString(16).toUpperCase().padStart(2, "0");
+const toHex = (bytes) => Array.from(bytes, hex2).join(" ");
+function escapeBytes(bytes) {
+  let s = "";
+  for (const b of bytes) {
+    if (b === 0x0a) s += "\\n";
+    else if (b === 0x0d) s += "\\r";
+    else if (b === 0x09) s += "\\t";
+    else if (b >= 0x20 && b < 0x7f) s += String.fromCharCode(b);
+    else s += "\\x" + hex2(b);
+  }
+  return s;
+}
+
+function newLine(ts, cls) {
+  const div = document.createElement("div");
+  if (cls) div.className = cls;
+  if ($("optTs").checked) {
+    const span = document.createElement("span");
+    span.className = "ts";
+    span.textContent = `[${fmtTs(ts)}] `;
+    div.appendChild(span);
+  }
+  const txt = document.createTextNode("");
+  div.appendChild(txt);
+  term.appendChild(div);
+  r.lines++;
+  return txt;
+}
+function closeOpen() {
+  r.openLine = null;
+  r.openCh = null;
+}
+
+function renderEntry(e) {
+  const hex = $("optHex").checked;
+  if (e.kind === "rx") {
+    const sel = $("upCh").value;
+    if (sel !== "all" && String(e.ch) !== sel) return;
+    const prefix = sel === "all" ? `ch${e.ch}│ ` : "";
+    if (r.openCh !== e.ch) closeOpen();
+    r.openCh = e.ch;
+    if (hex) {
+      closeOpen();
+      for (let i = 0; i < e.bytes.length; i += 16) {
+        const part = e.bytes.subarray(i, i + 16);
+        const ascii = Array.from(part, (b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : ".")).join("");
+        newLine(e.ts, "").data = prefix + toHex(part).padEnd(48, " ") + "  " + ascii;
+      }
+      return;
+    }
+    const dec = (r.decoders[e.ch] ||= new TextDecoder("utf-8"));
+    const text = dec.decode(e.bytes, { stream: true }).replace(/\r/g, "");
+    if (!text) return;
+    const parts = text.split("\n");
+    parts.forEach((p, i) => {
+      if (i > 0) closeOpen();
+      if (i === parts.length - 1 && p === "") return; // endet mit \n
+      if (!r.openLine) { r.openLine = newLine(e.ts, ""); r.openLine.appendData(prefix); }
+      r.openLine.appendData(p);
+    });
+    return;
+  }
+  if (e.kind === "tx") {
+    if (!$("optTx").checked) return;
+    closeOpen();
+    newLine(e.ts, "tx").data = "» " + (hex ? toHex(e.bytes) : escapeBytes(e.bytes));
+    return;
+  }
+  if (e.kind === "log") {
+    if (e.level === "strtt" && !$("optLog").checked) return;
+    closeOpen();
+    const cls = e.level === "strtt" ? "log" : e.level;
+    newLine(e.ts, cls).data = (e.level === "strtt" ? "ST-LINK: " : "— ") + e.text;
+  }
+}
+
+function trimDom() {
+  if (r.lines > MAX_DOM_LINES) {
+    const remove = r.lines - MAX_DOM_LINES + 500;
+    for (let i = 0; i < remove && term.firstChild; i++) term.removeChild(term.firstChild);
+    r.lines -= remove;
+  }
+}
+function flush() {
+  rafQueued = false;
+  const atBottom = term.scrollHeight - term.scrollTop - term.clientHeight < 30;
+  for (const e of pending) renderEntry(e);
+  pending = [];
+  trimDom();
+  if ($("optScroll").checked || atBottom) term.scrollTop = term.scrollHeight;
+}
+function push(e) {
+  entries.push(e);
+  if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES);
+  pending.push(e);
+  if (!rafQueued) { rafQueued = true; requestAnimationFrame(flush); }
+}
+function rerender() {
+  term.textContent = "";
+  resetRenderState();
+  pending = [];
+  for (const e of entries) renderEntry(e);
+  trimDom();
+  if ($("optScroll").checked) term.scrollTop = term.scrollHeight;
+}
+const sysLog = (level, text) => push({ kind: "log", ts: Date.now(), level, text });
+
+// ---------------------------------------------------------------------------
+// Verbindung
+// ---------------------------------------------------------------------------
+let connState = "disconnected";
+function setStatus(state, text) {
+  if (state === "disconnected" && connState !== "disconnected") sysLog("info", "Getrennt.");
+  connState = state;
+  $("statusDot").className = "dot " + state;
+  $("statusText").textContent = text;
+  const active = state !== "disconnected";
+  $("btnConnect").disabled = active;
+  $("btnDisconnect").disabled = !active;
+  const canSend = state === "connected";
+  for (const id of ["btnSendText", "btnSendHex"]) $(id).disabled = !canSend;
+}
+
+function selectedSerial() {
+  if (ddValue === "manual") return $("manualSerial").value.trim();
+  if (ddValue === "auto") return "";
+  return ddValue;
+}
+
+async function connect() {
+  updateForm();
+  if (!validate()) { sysLog("error", "Bitte die rot markierten Felder korrigieren."); return; }
+  const cfg = {
+    serial: selectedSerial(),
+    tcp: $("tcp").checked,
+    tcpPort: parseInt($("tcpPort").value, 10) || 7184,
+    ap: parseInt($("ap").value, 10) || 0,
+    ramStart: parseNum($("ramstart").value) >>> 0,
+    ramKb: parseNum($("ramsize").value) >>> 0,
+    intervalMs: parseInt($("interval").value, 10) || 0,
+    logLevel: parseInt($("verbosity").value, 10),
+    downChannel: parseInt($("downCh").value, 10) || 0,
+    autoReconnect: $("autoReconnect").checked,
+    retryMs: Math.max(100, parseInt($("retryMs").value, 10) || 1000),
+    watchdogS: Math.max(0, parseInt($("watchdogS").value, 10) || 0),
+  };
+  const who = cfg.serial ? `ST-LINK ${cfg.serial}` : "ersten gefundenen ST-LINK";
+  sysLog("info", `Verbinde mit ${who}${cfg.tcp ? " über ST-LINK-Server" : ""} …`);
+  setStatus("connecting", "Verbinde …");
+  try { await invoke("connect", { cfg }); }
+  catch (err) { sysLog("error", String(err)); setStatus("disconnected", "Getrennt"); }
+}
+async function disconnect() {
+  $("btnDisconnect").disabled = true;
+  $("statusText").textContent = "Trenne …";
+  try { await invoke("disconnect"); } catch (err) { sysLog("error", String(err)); }
+}
+
+async function sendBytes(bytes) {
+  if (!bytes.length) return false;
+  push({ kind: "tx", ts: Date.now(), bytes });
+  try {
+    await invoke("send", { data: Array.from(bytes) });
+    return true;
+  } catch (err) {
+    sysLog("error", "Senden fehlgeschlagen: " + err);
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Senden: Text und Hex
+// ---------------------------------------------------------------------------
+const EOL = { crlf: "\r\n", lf: "\n", cr: "\r", none: "" };
+const history = []; let histPos = 0;
+
+async function sendText() {
+  const el = $("txText");
+  const text = el.value;
+  const data = new TextEncoder().encode(text + EOL[$("eol").value]);
+  if (!data.length) return;
+  if (await sendBytes(data)) {
+    if (text && history[history.length - 1] !== text) history.push(text);
+    histPos = history.length;
+    el.value = "";
+  }
+}
+
+function parseHex(str) {
+  const s = str.replace(/0x/gi, " ").trim();
+  if (!s) return { bytes: new Uint8Array(0) };
+  const tokens = s.split(/[\s,;:\-]+/).filter(Boolean);
+  const out = [];
+  for (const t of tokens) {
+    if (!/^[0-9a-f]+$/i.test(t)) return { error: `Ungültig: "${t}"` };
+    if (t.length <= 2) { out.push(parseInt(t, 16)); continue; }
+    if (t.length % 2) return { error: `Ungerade Länge: "${t}"` };
+    for (let i = 0; i < t.length; i += 2) out.push(parseInt(t.substr(i, 2), 16));
+  }
+  return { bytes: new Uint8Array(out) };
+}
+function updateHexInfo() {
+  const res = parseHex($("txHex").value);
+  const info = $("hexInfo");
+  $("txHex").classList.toggle("invalid", !!res.error);
+  info.classList.toggle("bad", !!res.error);
+  info.textContent = res.error ? res.error : res.bytes.length ? `${res.bytes.length} Byte` : "";
+  return res;
+}
+async function sendHex() {
+  const res = updateHexInfo();
+  if (res.error || !res.bytes.length) return;
+  await sendBytes(res.bytes); // Eingabe bleibt stehen, damit man dieselbe Sequenz wiederholen kann
+}
+
+// ---------------------------------------------------------------------------
+// Events und UI-Verdrahtung
+// ---------------------------------------------------------------------------
+listen("rtt-data", (ev) => push({ kind: "rx", ts: Date.now(), ch: ev.payload.ch, bytes: new Uint8Array(ev.payload.bytes) }));
+const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} kB` : `${(n / 1048576).toFixed(2)} MB`;
+listen("rtt-stats", (ev) => {
+  const { cycleMs, rxBytes, txBytes } = ev.payload;
+  $("stats").textContent = `Zyklus ${cycleMs.toFixed(2)} ms · RX ${fmtBytes(rxBytes)} · TX ${fmtBytes(txBytes)}`;
+});
+listen("rtt-log", (ev) => push({ kind: "log", ts: Date.now(), level: ev.payload.level, text: ev.payload.text }));
+listen("rtt-status", (ev) => {
+  const { state, attempt, message } = ev.payload;
+  let text = message;
+  if (state === "connecting") text = `Verbinde … (Versuch ${attempt})`;
+  if (state === "waiting") text = `Getrennt, neuer Versuch ${attempt} in ${$("retryMs").value} ms`;
+  setStatus(state, text);
+});
+
+function toggleSidebar() {
+  document.body.classList.toggle("collapsed");
+  saveSettings();
+}
+
+$("toggleSidebar").addEventListener("click", toggleSidebar);
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); toggleSidebar(); }
+});
+$("btnConnect").addEventListener("click", connect);
+$("btnDisconnect").addEventListener("click", disconnect);
+$("btnSendText").addEventListener("click", sendText);
+$("btnSendHex").addEventListener("click", sendHex);
+$("btnClear").addEventListener("click", () => { entries = []; rerender(); });
+$("btnCopy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(term.innerText); sysLog("info", "Ausgabe in die Zwischenablage kopiert."); }
+  catch (err) { sysLog("error", "Kopieren fehlgeschlagen: " + err); }
+});
+$("txText").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); if (connState === "connected") sendText(); }
+  else if (e.key === "ArrowUp" && history.length) { e.preventDefault(); histPos = Math.max(0, histPos - 1); e.target.value = history[histPos]; }
+  else if (e.key === "ArrowDown" && history.length) {
+    e.preventDefault(); histPos = Math.min(history.length, histPos + 1); e.target.value = history[histPos] ?? "";
+  }
+});
+$("txHex").addEventListener("input", updateHexInfo);
+$("txHex").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); if (connState === "connected") sendHex(); }
+});
+
+for (const el of fields) {
+  el.addEventListener("input", () => { saveSettings(); updateForm(); });
+  el.addEventListener("change", () => { saveSettings(); updateForm(); });
+}
+for (const id of ["optTs", "optHex", "optTx", "optLog", "upCh"]) $(id).addEventListener("change", rerender);
+
+// ---------------------------------------------------------------------------
+// ST-LINK-Auswahl mit Infokarte
+// ---------------------------------------------------------------------------
+let probes = [];
+let ddValue = "auto";
+let cardFor = null;
+
+const short = (sn) => (sn.length > 14 ? sn.slice(0, 6) + "…" + sn.slice(-6) : sn);
+function probeLabel(p) {
+  return `${p.model} · ${p.serial ? short(p.serial) : "ohne Seriennr."}`;
+}
+function ddLabel() {
+  if (ddValue === "auto") return "Automatisch (erster gefundener)";
+  if (ddValue === "manual") return "Seriennummer manuell";
+  const p = probes.find((x) => x.serial === ddValue);
+  return p ? probeLabel(p) + (p.hint ? ` · ${p.hint}` : "") : `${short(ddValue)} (nicht angeschlossen)`;
+}
+function setDd(value) {
+  ddValue = value;
+  $("ddLabel").textContent = ddLabel();
+  $("manualSerial").hidden = value !== "manual";
+  const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
+  s.probe = value;
+  localStorage.setItem(STORE_KEY, JSON.stringify(s));
+}
+
+function renderDdList() {
+  const list = $("ddList");
+  list.textContent = "";
+  const add = (value, title, sub, cls = "") => {
+    const it = document.createElement("div");
+    it.className = "dd-item " + cls + (value === ddValue ? " sel" : "");
+    it.textContent = title;
+    if (sub) { const s = document.createElement("span"); s.className = "sub"; s.textContent = sub; it.appendChild(s); }
+    it.addEventListener("click", () => { setDd(value); closeDd(); if (value === "manual") $("manualSerial").focus(); });
+    const p = probes.find((x) => x.serial === value && value);
+    it.addEventListener("mouseenter", () => { if (p) showCard(p, it); });
+    list.appendChild(it);
+  };
+  add("auto", "Automatisch (erster gefundener)", "", "muted");
+  if (probes.length) list.appendChild(Object.assign(document.createElement("div"), { className: "dd-sep" }));
+  for (const p of probes) {
+    if (!p.serial) continue;
+    add(p.serial, p.model + (p.hint ? ` · ${p.hint}` : ""), p.serial);
+  }
+  const noSerial = probes.filter((p) => !p.serial).length;
+  if (noSerial) {
+    const it = document.createElement("div");
+    it.className = "dd-item muted";
+    it.textContent = `${noSerial} ST-LINK ohne gültige Seriennummer (nur „Automatisch“)`;
+    const p = probes.find((x) => !x.serial);
+    it.addEventListener("mouseenter", () => showCard(p, it));
+    list.appendChild(it);
+  }
+  if (!probes.length) {
+    const it = document.createElement("div");
+    it.className = "dd-item muted";
+    it.textContent = "Kein ST-LINK gefunden";
+    list.appendChild(it);
+  }
+  if (ddValue !== "auto" && ddValue !== "manual" && !probes.some((p) => p.serial === ddValue)) {
+    add(ddValue, `${short(ddValue)} (nicht angeschlossen)`, ddValue, "muted");
+  }
+  list.appendChild(Object.assign(document.createElement("div"), { className: "dd-sep" }));
+  add("manual", "Seriennummer manuell eingeben …", "", "muted");
+}
+
+async function refreshProbes() {
+  try { probes = await invoke("list_stlinks"); }
+  catch (err) { sysLog("error", "ST-LINK-Suche fehlgeschlagen: " + err); probes = []; }
+  $("ddLabel").textContent = ddLabel();
+  if (!$("ddList").hidden) renderDdList();
+  if (cardFor) {
+    const p = probes.find((x) => x.serial === cardFor.serial && x.details.at(-1)?.[1] === cardFor.details.at(-1)?.[1]);
+    if (p) fillCard(p); else hideCard();
+  }
+}
+
+let ddTimer = null;
+function openDd() {
+  renderDdList();
+  $("ddList").hidden = false;
+  refreshProbes();
+  ddTimer = setInterval(refreshProbes, 2500);
+}
+function closeDd() {
+  $("ddList").hidden = true;
+  clearInterval(ddTimer);
+}
+
+function fillCard(p) {
+  cardFor = p;
+  const f = $("flyout");
+  f.textContent = "";
+  const x = Object.assign(document.createElement("button"), { className: "fx", textContent: "×", title: "Schließen" });
+  x.addEventListener("click", hideCard);
+  const h = Object.assign(document.createElement("h5"), { textContent: p.model });
+  const sub = Object.assign(document.createElement("div"), { className: "hint", textContent: p.hint || "" });
+  const t = document.createElement("table");
+  for (const [k, v] of p.details) {
+    const tr = t.insertRow();
+    tr.insertCell().textContent = k;
+    tr.insertCell().textContent = v;
+  }
+  f.append(x, h, sub, t);
+  if (p.serial) {
+    const row = Object.assign(document.createElement("div"), { className: "row use" });
+    const use = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Diesen ST-LINK verwenden" });
+    use.addEventListener("click", () => { setDd(p.serial); closeDd(); });
+    const copy = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Infos kopieren" });
+    copy.addEventListener("click", () => navigator.clipboard.writeText(p.details.map(([k, v]) => `${k}: ${v}`).join("\n")));
+    row.append(use, copy);
+    f.appendChild(row);
+  }
+}
+function showCard(p, anchor) {
+  fillCard(p);
+  const f = $("flyout");
+  f.hidden = false;
+  const sb = $("sidebar").getBoundingClientRect();
+  const a = anchor.getBoundingClientRect();
+  f.style.left = `${sb.right + 8}px`;
+  const top = Math.max(50, Math.min(a.top - 8, window.innerHeight - f.offsetHeight - 10));
+  f.style.top = `${top}px`;
+}
+function hideCard() {
+  $("flyout").hidden = true;
+  cardFor = null;
+}
+
+$("ddBtn").addEventListener("click", () => ($("ddList").hidden ? openDd() : closeDd()));
+$("ddBtn").addEventListener("mouseenter", () => {
+  const p = probes.find((x) => x.serial && x.serial === ddValue);
+  if (p) showCard(p, $("ddBtn"));
+});
+$("btnRefresh").addEventListener("click", refreshProbes);
+document.addEventListener("mousedown", (e) => {
+  if (!$("dd").contains(e.target) && !$("ddList").hidden) closeDd();
+  if (!$("flyout").hidden && !$("flyout").contains(e.target) && !$("dd").contains(e.target)) hideCard();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeDd(); hideCard(); } });
+window.addEventListener("resize", hideCard);
+
+(async function init() {
+  const s = loadSettings();
+  setDd(s.probe || "auto");
+  setStatus("disconnected", "Getrennt");
+  updateForm();
+  await refreshProbes();
+})();

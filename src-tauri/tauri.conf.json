@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "strtt-gui",
+  "version": "0.1.0",
+  "identifier": "de.bridge.strttgui",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "strtt GUI",
+        "width": 1100,
+        "height": 720,
+        "minWidth": 640,
+        "minHeight": 420
+      }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/icon.ico", "icons/icon.png"]
+  }
+}
