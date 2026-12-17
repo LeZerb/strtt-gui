@@ -27,6 +27,8 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
 - **Auto-reconnect**: delay between attempts, optional watchdog (reconnect if no data for N s).
   A repeating error is reported only once; the attempt counter is shown in the top bar.
 - **Diagnostics**: amount of ST-LINK driver messages (default: all), cycle time and byte counters.
+- **Output**: adjustable font size. Pointing at any character (timestamp, hex or text, also the boxes for
+  non-printable bytes) for 2 seconds shows it twice as large just above it.
 - Every control has a tooltip that appears after hovering it (or its label) for 2 seconds.
 - **Ctrl+B** or ☰ shows/hides the settings. All settings are saved in `strtt-gui-settings.json` next to the exe
   and restored on start. A chosen ST-LINK follows the probe: while it is attached it is selected in the list,

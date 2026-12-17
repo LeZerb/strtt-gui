@@ -75,11 +75,11 @@ input.invalid { border-color: var(--err); }
 .hint.bad { color: var(--err); }
 
 .out-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.out-panel .head { flex-wrap: wrap; margin-bottom: 6px; gap: 10px; }
+.out-panel .head { flex-wrap: wrap; margin-bottom: 6px; gap: 8px; }
 .out-panel .head h4 { margin: 0; }
 .term {
   flex: 1; min-height: 0; overflow: auto; background: var(--term-bg); border: 1px solid var(--border); border-radius: 6px;
-  padding: 6px 8px; font-size: 12.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-all; user-select: text;
+  padding: 6px 8px; font-size: var(--term-fs, 13px); line-height: 1.4; white-space: pre-wrap; word-break: break-all; user-select: text;
 }
 .term .ts { color: var(--ts); }
 .term .tx { color: var(--tx); }
@@ -155,3 +155,15 @@ body.collapsed .flyout { display: none; }
 }
 .tofu i:first-child { top: 0.05em; }
 .tofu i:last-child { bottom: 0.05em; }
+
+/* Output font size */
+.fsize { font-size: 12px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.fsize input { width: 48px; padding: 2px 4px; }
+
+/* Magnified character (hover a character for 2 s) */
+.magnifier {
+  position: fixed; z-index: 60; pointer-events: none; padding: 2px 8px; border-radius: 5px;
+  background: var(--term-bg); border: 1px solid var(--accent); box-shadow: 0 4px 14px rgb(0 0 0 / .25);
+  font-family: "Cascadia Mono", Consolas, monospace; line-height: 1.2; white-space: pre; text-align: center;
+}
+.magnifier .tofu { opacity: 1; }

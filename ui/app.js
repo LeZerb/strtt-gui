@@ -59,8 +59,13 @@ function validate() {
   const ok = (id, re) => { const el = $(id); const bad = !re.test(el.value.trim()); el.classList.toggle("invalid", bad); return !bad; };
   return [ok("ramstart", NUM), ok("ramsize", NUM), ok("ap", /^\d+$/), ok("interval", /^\d+$/), ok("tcpPort", /^\d+$/), ok("lbByte", /^(0x)?[0-9a-f]{1,2}$/i), ok("lbLen", /^[1-9]\d*$/), ok("lbFirst", /^\d+$/)].every(Boolean);
 }
+function applyFontSize() {
+  const v = Math.min(40, Math.max(8, parseInt($("fontSize").value, 10) || 13));
+  $("term").style.setProperty("--term-fs", v + "px");
+}
 function updateForm() {
   validate();
+  applyFontSize();
   $("tcpPortRow").hidden = !$("tcp").checked;
   $("stats").hidden = !$("cycle").checked;
   $("lbByteRow").hidden = $("lbMode").value !== "custom";
@@ -111,7 +116,6 @@ function tofu(b) {
   t.className = "tofu";
   const h = hex2(b);
   t.innerHTML = `<i>${h[0]}</i><i>${h[1]}</i>`;
-  t.title = `0x${h}`;
   return t;
 }
 // Append bytes as ASCII text (runs of printable characters as text, the rest as tofu boxes)
@@ -837,4 +841,71 @@ document.addEventListener("wheel", hideTip, { passive: true });
   settingsReady = true;
   saveSettings();
   setInterval(refreshProbes, 2500); // follow probes being plugged in and out
+})();
+
+// ---------------------------------------------------------------------------
+// Magnifier: hovering one character of the output for 2 s shows it twice as large above it
+// ---------------------------------------------------------------------------
+(() => {
+  const term = $("term");
+  const mag = Object.assign(document.createElement("div"), { className: "magnifier", hidden: true });
+  document.body.appendChild(mag);
+  let timer = null;
+  let cur = null; // {key, rect, node}
+
+  // the character (or tofu box) under the pointer, with its on-screen box
+  function charAt(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (!el || !term.contains(el)) return null;
+    const box = el.closest(".tofu");
+    if (box) return { key: box, rect: box.getBoundingClientRect(), node: box, color: getComputedStyle(box).color };
+    const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    const n = r && r.startContainer;
+    if (!n || n.nodeType !== Node.TEXT_NODE || !term.contains(n)) return null;
+    for (const off of [r.startOffset, r.startOffset - 1]) {
+      if (off < 0 || off >= n.data.length) continue;
+      const ch = n.data[off];
+      if (/\s/.test(ch)) continue;
+      const cr = document.createRange();
+      cr.setStart(n, off); cr.setEnd(n, off + 1);
+      const rect = cr.getBoundingClientRect();
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        return { key: n.data + "@" + off, textNode: n, off, rect, ch, color: getComputedStyle(n.parentElement).color };
+      }
+    }
+    return null;
+  }
+  function hide() { mag.hidden = true; }
+  function show(c) {
+    const fs = parseFloat(getComputedStyle(term).fontSize) * 2;
+    mag.textContent = "";
+    mag.style.fontSize = fs + "px";
+    mag.style.color = c.color;
+    if (c.node) mag.appendChild(c.node.cloneNode(true)); else mag.textContent = c.ch;
+    mag.hidden = false;
+    const w = mag.offsetWidth, h = mag.offsetHeight;
+    let left = c.rect.left + c.rect.width / 2 - w / 2;
+    let top = c.rect.top - h - 6; // above the character
+    if (top < 2) top = c.rect.bottom + 6; // no room above: below instead
+    left = Math.max(2, Math.min(left, window.innerWidth - w - 2));
+    mag.style.left = left + "px";
+    mag.style.top = top + "px";
+  }
+  let mx = -1, my = -1;
+  function track() {
+    if (mx < 0) return;
+    const c = charAt(mx, my);
+    const same = c && cur && c.key === cur.key && (!c.textNode || c.textNode === cur.textNode);
+    if (same) return;
+    cur = c;
+    hide();
+    clearTimeout(timer);
+    if (c) timer = setTimeout(() => show(c), 2000);
+  }
+  term.addEventListener("mousemove", (e) => { mx = e.clientX; my = e.clientY; track(); });
+  // content scrolled under a resting pointer (autoscroll): follow whatever is under it now
+  term.addEventListener("scroll", track);
+  const reset = () => { mx = -1; cur = null; clearTimeout(timer); hide(); };
+  term.addEventListener("mouseleave", reset);
+  term.addEventListener("mousedown", () => { cur = null; clearTimeout(timer); hide(); });
 })();
