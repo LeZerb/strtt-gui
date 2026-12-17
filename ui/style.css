@@ -157,8 +157,32 @@ body.collapsed .flyout { display: none; }
 .tofu i:last-child { bottom: 0.05em; }
 
 /* Output font size */
-.fsize { font-size: 12px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.fsize input { width: 48px; padding: 2px 4px; }
+/* Output toolbar: groups wrap as a whole and are separated by a thin line */
+.out-panel .head { align-items: flex-start; flex-wrap: nowrap; }
+.out-panel .head h4 { padding-top: 6px; white-space: nowrap; }
+.out-panel .head { position: relative; }
+.tools { display: flex; justify-content: flex-end; align-items: center; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.tools-inner { display: flex; align-items: center; flex: none; width: max-content; }
+.titem { display: inline-flex; align-items: center; gap: 6px; }
+.titem:has(> [hidden]) { display: none; }
+.tgroup:empty, .tgroup.gone { display: none; }
+.tools .more { padding: 2px 8px; margin-right: 4px; letter-spacing: 1px; }
+.more-menu {
+  position: absolute; top: 100%; z-index: 40; margin-top: 4px; padding: 6px 10px; min-width: 180px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / .18); display: flex; flex-direction: column; gap: 4px;
+}
+.more-menu .mgroup { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 6px 0; }
+.more-menu .mgroup + .mgroup { border-top: 1px solid var(--border); }
+.more-menu .titem { white-space: nowrap; }
+.tgroup { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; padding: 0 10px; border-left: 1px solid var(--border); }
+.tgroup:first-child, .tools .more + .tgroup, .tgroup.first { border-left: none; }
+.tgroup:last-child { padding-right: 0; }
+.tsub { display: inline-flex; align-items: center; gap: 6px; }
+:is(.tools, .more-menu) label.inline { margin: 0; font-size: 12px; }
+:is(.tools, .more-menu) select.compact { width: auto; padding: 2px 22px 2px 6px; font-size: 12px; height: 26px; }
+:is(.tools, .more-menu) input.w-num { width: 52px; padding: 2px 4px; height: 26px; font-size: 12px; }
+:is(.tools, .more-menu) input.w-hex { width: 56px; padding: 2px 4px; height: 26px; font-size: 12px; }
 
 /* Magnified character (hover a character for 2 s) */
 .magnifier {
@@ -173,3 +197,4 @@ body.collapsed .flyout { display: none; }
 .term .tofu { text-indent: 0; }
 .term.nowrap { white-space: pre; word-break: normal; }
 .term.nowrap .line { width: max-content; min-width: 100%; box-sizing: border-box; }
+:is(.tools, .more-menu) label.inline:not(.check) { display: inline; color: var(--text); }

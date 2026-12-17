@@ -21,17 +21,20 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
   (e.g. 1 for STM32H7/H5), poll interval.
 - **RTT search**: RAM start address and search range in KB.
 - **Channels**: which up channel is shown (or all) and which down channel data is sent to.
-- **Line break** (received data, text and hex view): after LF, CR, NUL, a custom hex byte, after a fixed
+- **Line break** (in the toolbar above the output; received data, text and hex view): after LF, CR, NUL, a custom hex byte, after a fixed
   number of bytes, or never. For fixed-length lines, “Bytes in first line” aligns the records; right-clicking
   a received byte (hex or character) makes it the first byte of a line. Alignment counts from the start of each connection.
 - **Auto-reconnect**: delay between attempts, optional watchdog (reconnect if no data for N s).
   A repeating error is reported only once; the attempt counter is shown in the top bar.
 - **Diagnostics**: amount of ST-LINK driver messages (default: all), cycle time and byte counters.
+- **Output toolbar** (left to right): line break, hex view, wrap lines │ timestamps, sent data, messages │
+  font size, autoscroll │ copy, clear. It stays one row; what does not fit moves, from the left, into the “…” menu.
 - **Output**: hex rows hold as many bytes as fit the window width (always an even number). In text view long
   lines wrap (continuation lines start under the data, after the timestamp); “Wrap lines” off keeps them on
   one line with horizontal scrolling. Adjustable font size. Pointing at any character (timestamp, hex or text, also the boxes for
   non-printable bytes) for 2 seconds shows it twice as large just above it.
-- Every control has a tooltip that appears after hovering it (or its label) for 2 seconds.
+- Every control has a one-sentence tooltip that appears after hovering it (or its label) for 2 seconds
+  (`HOVER_DELAY_MS` in `ui/app.js`, also used by the character magnifier).
 - **Ctrl+B** or ☰ shows/hides the settings. All settings are saved in `strtt-gui-settings.json` next to the exe
   and restored on start. A chosen ST-LINK follows the probe: while it is attached it is selected in the list,
   when it disappears its serial becomes the manual serial number, and it is selected again when it comes back

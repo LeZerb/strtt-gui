@@ -13,10 +13,10 @@
     <svg viewBox="0 0 24 24" width="18" height="18"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </button>
   <span class="app-title">strtt GUI</span>
-  <span class="status" id="status" data-tip="Connection state. While reconnecting, the current attempt number is shown here."><span class="dot" id="statusDot"></span><span id="statusText">Disconnected</span></span>
+  <span class="status" id="status" data-tip="Connection state, including the current attempt number while reconnecting."><span class="dot" id="statusDot"></span><span id="statusText">Disconnected</span></span>
   <span class="stats mono" id="stats" hidden data-tip="Average duration of one read/write cycle and total bytes received (RX) and sent (TX) in this connection."></span>
   <span class="spacer"></span>
-  <button id="btnConnect" class="btn pri" data-tip="Connect to the selected ST-LINK and start reading RTT. With auto-reconnect enabled, it keeps retrying until it succeeds or you click Disconnect.">Connect</button>
+  <button id="btnConnect" class="btn pri" data-tip="Connect to the selected ST-LINK and, with auto-reconnect on, keep retrying until it works or you click Disconnect.">Connect</button>
   <button id="btnDisconnect" class="btn" disabled data-tip="Close the connection and stop all reconnect attempts.">Disconnect</button>
 </header>
 
@@ -26,29 +26,29 @@
       <h4>ST-LINK</h4>
       <div class="row">
         <div class="dd grow" id="dd">
-          <button class="dd-btn" id="ddBtn" type="button" data-tip="Choose the debug probe. Hover a probe in the list to see everything known about it."><span id="ddLabel">Automatic</span><span class="caret">▾</span></button>
+          <button class="dd-btn" id="ddBtn" type="button" data-tip="Debug probe to use, where pointing at a probe in the list shows everything known about it."><span id="ddLabel">Automatic</span><span class="caret">▾</span></button>
           <div class="dd-list" id="ddList" hidden></div>
         </div>
         <button id="btnRefresh" class="btn small" data-tip="Search for connected ST-LINK probes again.">⟳</button>
       </div>
       <input id="manualSerial" class="mono" data-key="manualSerial" placeholder="Enter serial number" spellcheck="false" hidden
-        data-tip="Serial number of the ST-LINK to use, e.g. 066EFF303435554157105544.">
-      <label class="check" data-tip="Connect through the ST-LINK server instead of USB directly. Use this to share the probe with a running debug session in your IDE (enable “Shared ST-LINK” there)."><input type="checkbox" id="tcp" data-key="tcp" checked> Connect via ST-LINK server (shared with IDE)</label>
+        data-tip="Serial number of the ST-LINK to use, also for a probe that is not plugged in.">
+      <label class="check" data-tip="Connect through the ST-LINK server so the probe can be shared with a debug session in your IDE (enable “Shared ST-LINK” there)."><input type="checkbox" id="tcp" data-key="tcp" checked> Connect via ST-LINK server (shared with IDE)</label>
       <div id="tcpPortRow">
         <label for="tcpPort">Server port</label>
         <input id="tcpPort" type="number" min="1" max="65535" data-key="tcpPort" value="7184"
-          data-tip="TCP port of the ST-LINK server. The default is 7184.">
+          data-tip="TCP port of the ST-LINK server (default 7184).">
       </div>
       <div class="grid2">
         <div>
           <label for="ap">Access port</label>
           <input id="ap" type="number" min="0" max="255" data-key="ap" value="0"
-            data-tip="Debug access port (AP) used for memory access. Usually 0; STM32H7 and STM32H5 need 1.">
+            data-tip="Debug access port used for memory access, usually 0 (STM32H7 and STM32H5 need 1).">
         </div>
         <div>
           <label for="interval">Poll interval (ms)</label>
           <input id="interval" type="number" min="0" data-key="interval" value="1"
-            data-tip="Pause between two RTT polls in milliseconds. Raise it to reduce CPU and USB load, e.g. when sharing the probe with the IDE.">
+            data-tip="Pause between two RTT polls in milliseconds; raise it to reduce CPU and USB load.">
         </div>
       </div>
     </section>
@@ -59,7 +59,7 @@
         <div>
           <label for="ramstart">RAM start address</label>
           <input id="ramstart" class="mono" data-key="ramstart" value="0x20000000" spellcheck="false"
-            data-tip="Address where the search for the RTT control block (“SEGGER RTT”) starts. Hex (0x…) or decimal.">
+            data-tip="Address where the search for the RTT control block starts, in hex (0x…) or decimal.">
         </div>
         <div>
           <label for="ramsize">Search range (KB)</label>
@@ -74,7 +74,7 @@
       <div class="grid2">
         <div>
           <label for="upCh">Show</label>
-          <select id="upCh" data-key="upCh" data-tip="Which RTT up channel (target to host) is shown in the output. “All channels” prefixes each line with its channel number.">
+          <select id="upCh" data-key="upCh" data-tip="RTT up channel (target to host) shown in the output, where “All channels” prefixes each line with its channel number.">
             <option value="0">Channel 0</option>
             <option value="all">All channels</option>
             <option value="1">Channel 1</option>
@@ -94,35 +94,6 @@
       </div>
     </section>
 
-    <section class="p">
-      <h4>Line break</h4>
-      <label for="lbMode">Start a new line</label>
-      <select id="lbMode" data-key="lbMode" data-tip="How received data is split into lines, in text and hex view. In text view the line break byte itself is not shown. With a fixed number of bytes, right-click a received byte to align the lines to it.">
-        <option value="lf">After LF (0x0A)</option>
-        <option value="cr">After CR (0x0D)</option>
-        <option value="nul">After NUL (0x00)</option>
-        <option value="custom">After a custom byte</option>
-        <option value="fixed">After a fixed number of bytes</option>
-        <option value="none">Never</option>
-      </select>
-      <div id="lbByteRow" hidden>
-        <label for="lbByte">Line break byte (hex)</label>
-        <input id="lbByte" class="mono" data-key="lbByte" value="0x0A" spellcheck="false"
-          data-tip="Byte value that ends a line, in hex, e.g. 0x7E or 7E.">
-      </div>
-      <div id="lbFixedRow" class="grid2" hidden>
-        <div>
-          <label for="lbLen">Bytes per line</label>
-          <input id="lbLen" type="number" min="1" data-key="lbLen" value="16"
-            data-tip="Number of received bytes shown per line.">
-        </div>
-        <div>
-          <label for="lbFirst">Bytes in first line</label>
-          <input id="lbFirst" type="number" min="0" data-key="lbFirst" value="0"
-            data-tip="Aligns the lines when the data does not start at the beginning of a record: the first line after connecting gets only this many bytes, so the next byte starts the second line. 0 = a full first line. Tip: right-click a received byte (hex or character) to make it the first byte of a line.">
-        </div>
-      </div>
-    </section>
 
     <section class="p">
       <h4>Auto-reconnect</h4>
@@ -136,7 +107,7 @@
         <div>
           <label for="watchdogS">Watchdog (s, 0 = off)</label>
           <input id="watchdogS" type="number" min="0" data-key="watchdogS" value="0"
-            data-tip="Reconnect if no data arrived from the target for this many seconds, e.g. after a target reset. 0 turns the watchdog off.">
+            data-tip="Reconnect if no data arrived from the target for this many seconds (0 turns the watchdog off).">
         </div>
       </div>
     </section>
@@ -161,18 +132,53 @@
     <section class="p out-panel">
       <div class="row head">
         <h4>Target output</h4>
-        <span class="spacer"></span>
-        <label class="inline fsize" for="fontSize" data-tip="Font size of the output window in points (pixels).">Font size
-          <input id="fontSize" type="number" min="8" max="40" step="1" value="13" data-key="fontSize"
-            data-tip="Font size of the output window. Pointing at a character for 2 seconds shows it twice as large."></label>
-        <label class="check inline" data-tip="Prefix every line with the time it was received."><input type="checkbox" id="optTs" data-key="optTs" checked> Timestamps</label>
-        <label class="check inline" id="wrapLbl" data-tip="Wrap long lines at the window edge. Continuation lines start under the data, after the timestamp. Off: long lines stay on one line and the window scrolls sideways."><input type="checkbox" id="optWrap" data-key="optWrap" checked> Wrap lines</label>
-        <label class="check inline" data-tip="Show received data as hex bytes with an ASCII column instead of text."><input type="checkbox" id="optHex" data-key="optHex"> Hex view</label>
-        <label class="check inline" data-tip="Also show the data you sent, in the same layout as received data but in blue."><input type="checkbox" id="optTx" data-key="optTx" checked> Sent data</label>
-        <label class="check inline" data-tip="Also show messages from the ST-LINK driver."><input type="checkbox" id="optLog" data-key="optLog" checked> Messages</label>
-        <label class="check inline" data-tip="Always scroll to the newest line."><input type="checkbox" id="optScroll" data-key="optScroll" checked> Autoscroll</label>
-        <button id="btnCopy" class="btn small" data-tip="Copy the visible output to the clipboard.">Copy</button>
-        <button id="btnClear" class="btn small" data-tip="Clear the output.">Clear</button>
+        <div class="tools" id="tools">
+          <div class="tools-inner" id="toolsInner">
+          <button id="btnMore" class="btn small more" type="button" hidden data-tip="More output options that do not fit into the window width.">…</button>
+          <span class="tgroup">
+            <span class="titem"><label class="inline" for="lbMode">Line break</label>
+            <select id="lbMode" class="compact" data-key="lbMode" data-tip="Where received data is split into lines, in text and hex view.">
+              <option value="lf">LF (0x0A)</option>
+              <option value="cr">CR (0x0D)</option>
+              <option value="nul">NUL (0x00)</option>
+              <option value="custom">Custom byte</option>
+              <option value="fixed">Fixed length</option>
+              <option value="none">Never</option>
+            </select></span>
+            <span class="titem"><span id="lbByteRow" class="tsub" hidden>
+              <label class="inline" for="lbByte">Byte</label>
+              <input id="lbByte" class="mono w-hex" data-key="lbByte" value="0x0A" spellcheck="false"
+                data-tip="Byte value that ends a line, in hex (e.g. 0x7E or 7E).">
+            </span></span>
+            <span class="titem"><span id="lbFixedRow" class="tsub" hidden>
+              <label class="inline" for="lbLen">Length</label>
+              <input id="lbLen" class="w-num" type="number" min="1" data-key="lbLen" value="16"
+                data-tip="Number of received bytes shown per line.">
+              <label class="inline" for="lbFirst">First</label>
+              <input id="lbFirst" class="w-num" type="number" min="0" data-key="lbFirst" value="0"
+                data-tip="Number of bytes in the first line after connecting, to align the lines to a record start (right-click a received byte to set it).">
+            </span></span>
+            <span class="titem"><label class="check inline" data-tip="Show received data as hex bytes with an ASCII column instead of text."><input type="checkbox" id="optHex" data-key="optHex"> Hex view</label></span>
+            <span class="titem"><label class="check inline" id="wrapLbl" data-tip="Wrap long lines at the window edge with continuation lines under the data, otherwise scroll sideways."><input type="checkbox" id="optWrap" data-key="optWrap" checked> Wrap lines</label></span>
+          </span>
+          <span class="tgroup">
+            <span class="titem"><label class="check inline" data-tip="Prefix every line with the time it was received."><input type="checkbox" id="optTs" data-key="optTs" checked> Timestamps</label></span>
+            <span class="titem"><label class="check inline" data-tip="Also show the data you sent, in the same layout as received data but in blue."><input type="checkbox" id="optTx" data-key="optTx" checked> Sent data</label></span>
+            <span class="titem"><label class="check inline" data-tip="Also show messages from the ST-LINK driver."><input type="checkbox" id="optLog" data-key="optLog" checked> Messages</label></span>
+          </span>
+          <span class="tgroup">
+            <span class="titem"><label class="inline" for="fontSize">Font size</label>
+            <input id="fontSize" class="w-num" type="number" min="8" max="40" step="1" value="13" data-key="fontSize"
+              data-tip="Font size of the output window in pixels."></span>
+            <span class="titem"><label class="check inline" data-tip="Always scroll to the newest line."><input type="checkbox" id="optScroll" data-key="optScroll" checked> Autoscroll</label></span>
+          </span>
+          <span class="tgroup fixed">
+            <button id="btnCopy" class="btn small" data-tip="Copy the visible output to the clipboard.">Copy</button>
+            <button id="btnClear" class="btn small" data-tip="Clear the output.">Clear</button>
+          </span>
+          </div>
+        </div>
+        <div class="more-menu" id="moreMenu" hidden></div>
       </div>
       <div id="term" class="term mono" tabindex="0"></div>
     </section>
@@ -181,7 +187,7 @@
       <h4>Send</h4>
       <div class="row">
         <input id="txText" class="grow" placeholder="Text to target … (Enter sends, ↑/↓ history)" spellcheck="false" autocomplete="off"
-          data-tip="Text sent to the target as UTF-8. Enter sends, ↑/↓ browse previously sent lines.">
+          data-tip="Text to send to the target, where Enter sends and ↑/↓ browse previously sent lines.">
         <select id="eol" data-key="eol" data-tip="Line ending appended to every text you send.">
           <option value="crlf">\r\n</option>
           <option value="lf">\n</option>
@@ -192,7 +198,7 @@
       </div>
       <div class="row">
         <input id="txHex" class="grow mono" placeholder="Hex: 01 A0 FF 3C  or  01A0FF3C  or  0x01,0xA0" spellcheck="false" autocomplete="off"
-          data-tip="Raw bytes in hex. Separators (space, comma, colon, dash) and 0x prefixes are optional. Enter sends; the input stays so you can repeat it.">
+          data-tip="Raw bytes to send in hex, with optional separators and 0x prefixes (Enter sends).">
         <span id="hexInfo" class="hint"></span>
         <button id="btnSendHex" class="btn pri" data-tip="Send the hex bytes exactly as entered, without a line ending.">Send hex</button>
       </div>

@@ -7,6 +7,9 @@ const listen = T.event.listen;
 const $ = (id) => document.getElementById(id);
 const term = $("term");
 const STORE_KEY = "strtt-gui-settings-v3";
+// One delay for everything that appears when the pointer rests on something
+// (tooltips, the character magnifier)
+const HOVER_DELAY_MS = 2000;
 const MAX_ENTRIES = 20000;   // gespeicherte Einträge (für Umschalten Text/Hex)
 const MAX_DOM_LINES = 8000;  // sichtbare Zeilen im Terminal
 
@@ -79,6 +82,7 @@ function updateForm() {
   $("stats").hidden = !$("cycle").checked;
   $("lbByteRow").hidden = $("lbMode").value !== "custom";
   $("lbFixedRow").hidden = $("lbMode").value !== "fixed";
+  if (typeof toolbar !== "undefined") toolbar.layout();
 }
 
 // ---------------------------------------------------------------------------
@@ -620,7 +624,7 @@ function renderDdList() {
     it.appendChild(t);
     if (autoState && value === "auto") sub = autoState.text;
     if (autoState && autoState.serial && value === autoState.serial) it.classList.add("autopick");
-    it.dataset.tip = value === "auto" ? "Use the first ST-LINK that is found when connecting. While you point at this entry, the probe it would pick is highlighted."
+    it.dataset.tip = value === "auto" ? "Use the first ST-LINK found when connecting, where pointing at this entry highlights which one that is."
       : value === "manual" ? "Type the serial number yourself, e.g. for a probe that is not plugged in yet."
       : "Use this ST-LINK. Its details are shown in the card on the right.";
     if (sub) { const s = document.createElement("span"); s.className = "sub"; s.textContent = sub; it.appendChild(s); }
@@ -783,11 +787,10 @@ function fillCard(p) {
   if (p.serial) {
     const nr = Object.assign(document.createElement("div"), { className: "nickrow" });
     const lab = Object.assign(document.createElement("label"), { htmlFor: "nickname", textContent: "Nickname" });
-    lab.dataset.tip = "Your own name for this ST-LINK, shown under the serial number in the list.";
     const inp = Object.assign(document.createElement("input"), {
       id: "nickname", value: nick(p.serial), maxLength: 40, spellcheck: false, placeholder: "Name for this ST-LINK",
     });
-    inp.dataset.tip = "Your own name for this ST-LINK. It is shown under the serial number in the list and saved in strtt-gui-nicknames.json next to the program. Leave empty to remove it.";
+    inp.dataset.tip = "Your own name for this ST-LINK, shown in the list and saved in strtt-gui-nicknames.json next to the program.";
     inp.addEventListener("input", () => saveNickSoon(p.serial, inp.value));
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); });
     nr.append(lab, inp);
@@ -797,8 +800,10 @@ function fillCard(p) {
   if (p.serial) {
     const row = Object.assign(document.createElement("div"), { className: "row use" });
     const use = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Use this ST-LINK" });
+    use.dataset.tip = "Select this ST-LINK for the connection.";
     use.addEventListener("click", () => { setDd(p.serial); closeDd(); hideCard(); });
     const copy = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Copy info" });
+    copy.dataset.tip = "Copy all information about this ST-LINK to the clipboard without selecting it.";
     copy.addEventListener("click", async () => {
       // copy only: the current selection stays as it is
       closeDd();
@@ -840,7 +845,6 @@ window.addEventListener("resize", hideCard);
 // ---------------------------------------------------------------------------
 // Tooltips: appear after 2 s hovering a control or its label
 // ---------------------------------------------------------------------------
-const TIP_DELAY = 2000;
 let tipTimer = null, tipEl = null, tipX = 0, tipY = 0;
 
 function tipFor(target) {
@@ -865,23 +869,29 @@ function placeTip() {
   t.style.left = `${Math.max(8, x)}px`;
   t.style.top = `${Math.max(8, y)}px`;
 }
-document.addEventListener("mouseover", (e) => {
-  const hit = tipFor(e.target);
+// Driven by every pointer movement (not only mouseover), so the tip also starts when the
+// pointer comes to rest on an element without crossing a boundary first.
+function trackTip(e) {
+  tipX = e.clientX; tipY = e.clientY;
+  const hit = e.target instanceof Element ? tipFor(e.target) : null;
   if (!hit) { if (tipEl) hideTip(); return; }
-  if (hit.el === tipEl) return;
+  if (hit.el === tipEl) { if (!$("tooltip").hidden) placeTip(); return; }
   hideTip();
   tipEl = hit.el;
   tipTimer = setTimeout(() => {
+    if (!tipEl || !tipEl.isConnected) return;
     const t = $("tooltip");
     t.textContent = hit.text;
     t.hidden = false;
     placeTip();
-  }, TIP_DELAY);
-});
-document.addEventListener("mousemove", (e) => { tipX = e.clientX; tipY = e.clientY; });
-document.addEventListener("mouseleave", hideTip);
+  }, HOVER_DELAY_MS);
+}
+document.addEventListener("pointermove", trackTip, true);
+document.addEventListener("mouseover", trackTip, true);
+document.documentElement.addEventListener("mouseleave", hideTip);
+window.addEventListener("blur", hideTip);
 document.addEventListener("keydown", hideTip, true);
-document.addEventListener("wheel", hideTip, { passive: true });
+document.addEventListener("wheel", () => { if (tipEl) hideTip(); }, { passive: true });
 
 (async function init() {
   const s = await loadSettings();
@@ -952,7 +962,7 @@ document.addEventListener("wheel", hideTip, { passive: true });
     cur = c;
     hide();
     clearTimeout(timer);
-    if (c) timer = setTimeout(() => show(c), 2000);
+    if (c) timer = setTimeout(() => show(c), HOVER_DELAY_MS);
   }
   term.addEventListener("mousemove", (e) => { mx = e.clientX; my = e.clientY; track(); });
   // content scrolled under a resting pointer (autoscroll): follow whatever is under it now
@@ -960,4 +970,63 @@ document.addEventListener("wheel", hideTip, { passive: true });
   const reset = () => { mx = -1; cur = null; clearTimeout(timer); hide(); };
   term.addEventListener("mouseleave", reset);
   term.addEventListener("mousedown", () => { cur = null; clearTimeout(timer); hide(); });
+})();
+
+// ---------------------------------------------------------------------------
+// Output toolbar: one row; items that do not fit move, from the left, into the "…" menu
+// ---------------------------------------------------------------------------
+var toolbar = (() => {
+  const tools = $("tools"), inner = $("toolsInner"), btn = $("btnMore"), menu = $("moreMenu");
+  const groups = [...inner.querySelectorAll(".tgroup:not(.fixed)")];
+  const units = groups.flatMap((g) => [...g.querySelectorAll(":scope > .titem")].map((el) => ({ el, g })));
+  const visible = (el) => getComputedStyle(el).display !== "none";
+
+  function restore() {
+    menu.textContent = "";
+    for (const u of units) u.g.appendChild(u.el); // original order is preserved
+    for (const g of groups) g.classList.remove("gone", "first");
+  }
+  function markFirst() {
+    for (const g of groups) g.classList.remove("first");
+    const firstShown = groups.find((g) => !g.classList.contains("gone") && g.children.length);
+    if (firstShown && btn.hidden) firstShown.classList.add("first");
+  }
+  function layout() {
+    const open = !menu.hidden;
+    restore();
+    btn.hidden = true;
+    markFirst();
+    if (inner.offsetWidth <= tools.clientWidth) { menu.hidden = true; return; }
+    btn.hidden = false;
+    const moved = [];
+    for (const u of units) {
+      if (inner.offsetWidth <= tools.clientWidth) break;
+      moved.push(u);
+      u.el.remove();
+      if (!u.g.querySelector(":scope > .titem")) u.g.classList.add("gone");
+    }
+    // menu: moved items in their groups, in toolbar order
+    let cur = null, mg = null;
+    for (const u of moved) {
+      if (u.g !== cur) { cur = u.g; mg = Object.assign(document.createElement("div"), { className: "mgroup" }); menu.appendChild(mg); }
+      mg.appendChild(u.el);
+    }
+    for (const m of [...menu.children]) if (![...m.children].some(visible)) m.remove();
+    markFirst();
+    menu.hidden = !open;
+    if (open) place();
+  }
+  function place() {
+    const hb = btn.getBoundingClientRect(), pb = menu.offsetParent.getBoundingClientRect();
+    menu.style.left = Math.max(0, hb.left - pb.left) + "px";
+  }
+  btn.addEventListener("click", (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; if (!menu.hidden) place(); });
+  document.addEventListener("mousedown", (e) => {
+    if (!menu.hidden && !menu.contains(e.target) && e.target !== btn) menu.hidden = true;
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
+  let t = null;
+  const soon = () => { clearTimeout(t); t = setTimeout(layout, 30); };
+  new ResizeObserver(soon).observe(tools);
+  return { layout: soon };
 })();
