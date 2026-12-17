@@ -1,6 +1,7 @@
 # Builds strtt-gui for Windows x64 (portable exe, cross-compiled with mingw-w64 like
-# scripts/build-windows.sh) and Linux x86_64 + aarch64 (AppImage, .deb and plain binary, like
-# scripts/build-linux.sh) and uploads everything as artifacts. A pushed tag also creates a
+# scripts/build-windows.sh), Linux x86_64 + aarch64 (AppImage, .deb and plain binary, like
+# scripts/build-linux.sh) and Android arm64 (APK, network only, like scripts/build-android.sh)
+# and uploads everything as artifacts. A pushed tag also creates a
 # GitHub release with all packages attached (tags like "v1.0.0" or "1.0.0").
 name: Build
 
@@ -109,9 +110,58 @@ jobs:
           path: release/
           if-no-files-found: error
 
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache static libusb (Android)
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/strtt-gui/libusb-android-arm64
+          key: libusb-1.0.29-android-arm64
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: aarch64-linux-android
+
+      # Optional repository secrets for a stable signing key (otherwise every run signs with a
+      # new key, and an installed app must be uninstalled before installing a newer APK):
+      # ANDROID_KEYSTORE_BASE64 (base64 of the keystore file), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS
+      - name: Build (APK)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore" ANDROID_KEYSTORE_PASSWORD="$KS_PASSWORD" ANDROID_KEY_ALIAS="$KS_ALIAS"
+          fi
+          bash scripts/build-android.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-android-arm64
+          path: src-tauri/target/android/strtt-gui-android-arm64.apk
+          if-no-files-found: error
+
   release:
     if: github.ref_type == 'tag'
-    needs: [windows-x64, linux]
+    needs: [windows-x64, linux, android]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8

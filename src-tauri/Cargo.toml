@@ -1,8 +1,13 @@
 [package]
 name = "strtt-gui"
 version = "0.1.0"
-description = "GUI für strtt (Segger RTT über ST-LINK) mit Auto-Reconnect"
+description = "GUI for strtt (SEGGER RTT via ST-LINK) with auto-reconnect"
 edition = "2021"
+
+# The app is a library, so it also builds for Android; src/main.rs is the desktop program.
+[lib]
+name = "strtt_gui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

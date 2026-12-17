@@ -2,7 +2,7 @@ Based on [strtt](https://github.com/phryniszak/strtt) by phryniszak, licensed un
 
 # strtt GUI
 
-An RTT terminal for STM32 targets via ST-LINK, for Windows and Linux. It shows SEGGER RTT output as text or hex, sends
+An RTT terminal for STM32 targets via ST-LINK, for Windows, Linux and (network only) Android. It shows SEGGER RTT output as text or hex, sends
 text or raw bytes back to the target, and reconnects on its own when the target resets or the probe is unplugged. The
 strtt core is built into the program, so no separate `strtt.exe` is needed. On Windows it is a single portable exe.
 
@@ -48,6 +48,22 @@ sudo cp 49-strtt-stlink.rules /etc/udev/rules.d/ && sudo udevadm control --reloa
 ```
 The "ST-LINK server" connection works on Linux too, with ST's ST-LINK server for Linux. The info card shows fewer
 details than on Windows (no drive, volume label or firmware files).
+
+## Usage (Android, arm64)
+
+Install `strtt-gui-android-arm64.apk` (allow installing apps from unknown sources). Android does not let the app
+open an ST-LINK over USB, so it only connects **through an ST-LINK server on a PC** in the same network. The ST-LINK
+is plugged into that PC, and the app reaches it over the network:
+
+1. ST's ST-LINK server only listens on the PC itself (127.0.0.1), so forward its port 7184 on the PC to the network,
+   for example on Linux with `socat TCP-LISTEN:7184,bind=<PC address>,fork,reuseaddr TCP:127.0.0.1:7184`, or on
+   Windows (as administrator) with
+   `netsh interface portproxy add v4tov4 listenaddress=<PC address> listenport=7184 connectaddress=127.0.0.1 connectport=7184`.
+2. In the app, open the "…" above the port and enter the PC's address.
+
+The ST-LINK server protocol has no password: anyone who can reach that port can use the probe. Only forward it in a
+trusted network, or use an SSH tunnel instead. On Android a crash in the strtt core closes the app (there is no
+separate worker process), and the probe list and info card stay empty.
 
 ## Using the program
 
@@ -109,11 +125,21 @@ sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libusb-1.0-0-d
 ./scripts/build-linux.sh --bundle   # also .deb and AppImage in src-tauri/target/release/bundle/
 ```
 
+Android APK (arm64; needs Rust, Node.js, Java 17, the Android SDK and NDK):
+```bash
+ANDROID_HOME=~/Android/Sdk NDK_HOME=~/Android/Sdk/ndk/<version> ./scripts/build-android.sh
+```
+The script builds libusb for Android once, generates the Android project (`src-tauri/gen/android`, not in git),
+builds the APK and signs it (see the comment at the top of the script for using your own key):
+`src-tauri/target/android/strtt-gui-android-arm64.apk`.
+
 **GitHub**: `.github/workflows/build.yml` runs these builds on every push and pull request: Windows x64 (Ubuntu
-runner, mingw-w64) and Linux x86_64 and aarch64 (Ubuntu 22.04 runners, so the binaries also run on older
-distributions). Under *Actions*, each run offers `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + README + LICENSE)
+runner, mingw-w64), Linux x86_64 and aarch64 (Ubuntu 22.04 runners, so the binaries also run on older
+distributions) and Android arm64. Without the optional secrets `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`, each run signs the APK with a new key, so an installed app
+must be uninstalled before a newer APK can be installed. Under *Actions*, each run offers `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + README + LICENSE)
 and the Linux packages as artifacts. Pushing a tag like `v1.0.0` or `1.0.0` also creates a release with
-`strtt-gui-win-x64.zip` and, per Linux architecture, the AppImage, the .deb and the tarball.
+`strtt-gui-win-x64.zip`, per Linux architecture the AppImage, the .deb and the tarball, and the Android APK.
 The version shown at the bottom of the settings panel is the tag name for tag builds, otherwise
 `git describe` (or `dev`), followed by the short commit hash.
 The workflow expects this folder (with `src-tauri/`, `ui/`, `scripts/`) to be the repository root.
@@ -127,9 +153,9 @@ With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect ta
   (log callback instead of stderr, empty serial allowed, destructor only closes opened probes,
   RTT control block validated before every access so a target reset cannot corrupt memory).
   `strtt_ffi.cpp` is the C interface for Rust.
-- `src-tauri/src/worker.rs` – every connection attempt runs in a worker process (the same exe started with
+- `src-tauri/src/worker.rs` – every connection attempt runs in a worker process (on Android in a thread) (the same exe started with
   `--rtt-worker`). If the C/C++ core crashes, only the worker dies and the GUI reconnects.
-- `src-tauri/src/core.rs` – Rust wrapper around the core, `main.rs` – GUI side and connect/reconnect loop,
+- `src-tauri/src/core.rs` – Rust wrapper around the core, `lib.rs` – GUI side and connect/reconnect loop (`main.rs` only starts it on the desktop),
   `stlink.rs` – ST-LINK detection (Windows: cfgmgr32 + drive serial numbers, Linux: `/sys/bus/usb/devices`).
 - `ui/` – user interface (plain HTML/CSS/JS, no build step).
 - `packaging/linux/` – udev rule for ST-LINK access on Linux.

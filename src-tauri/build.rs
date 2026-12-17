@@ -44,18 +44,20 @@ fn build_strtt() {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     println!("cargo:rerun-if-changed=strtt");
+    // libusb: LIBUSB_DIR_<target> or LIBUSB_DIR (with include/libusb-1.0 and lib/), otherwise pkg-config.
+    // The per-target variable (e.g. LIBUSB_DIR_aarch64_linux_android) is for builds of several targets.
+    let target_var = format!("LIBUSB_DIR_{}", env::var("TARGET").unwrap().replace('-', "_"));
     println!("cargo:rerun-if-env-changed=LIBUSB_DIR");
-
-    // libusb: LIBUSB_DIR (with include/libusb-1.0 and lib/), otherwise pkg-config
+    println!("cargo:rerun-if-env-changed={target_var}");
     let mut usb_include: Vec<PathBuf> = vec![];
     let mut usb_static = false;
-    if let Ok(dir) = env::var("LIBUSB_DIR") {
+    if let Ok(dir) = env::var(&target_var).or_else(|_| env::var("LIBUSB_DIR")) {
         let dir = PathBuf::from(dir);
         usb_static = true;
         usb_include.push(dir.join("include").join("libusb-1.0"));
         println!("cargo:rustc-link-search=native={}", dir.join("lib").display());
-    } else if target_os == "windows" {
-        panic!("For Windows, set LIBUSB_DIR to a statically built libusb (see README).");
+    } else if target_os == "windows" || target_os == "android" {
+        panic!("For {target_os}, set LIBUSB_DIR to a statically built libusb (see README and scripts/).");
     } else {
         let lib = pkg_config::Config::new().cargo_metadata(true).probe("libusb-1.0").expect("libusb-1.0 not found");
         usb_include.extend(lib.include_paths);
@@ -95,6 +97,12 @@ fn build_strtt() {
         println!("cargo:rustc-link-lib=static=stdc++");
     } else if target_os == "windows" {
         // MSVC: the C++ runtime is linked automatically
+    } else if target_os == "android" {
+        // NDK: static libc++, so the APK needs no libc++_shared.so (found by the NDK linker in its
+        // sysroot, hence no "static=" kind); liblog for libusb's Android logging
+        println!("cargo:rustc-link-lib=c++_static");
+        println!("cargo:rustc-link-lib=c++abi");
+        println!("cargo:rustc-link-lib=log");
     } else if target_os == "macos" {
         println!("cargo:rustc-link-lib=c++");
     } else {

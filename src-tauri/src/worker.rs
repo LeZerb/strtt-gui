@@ -4,6 +4,10 @@
 //! later lines carry data to send or a stop request. Everything the worker has to report goes as
 //! JSON lines to stdout. If the C/C++ core crashes (e.g. on garbage in target RAM), only this
 //! process dies; the GUI notices it and simply reconnects.
+//!
+//! Android does not allow starting the app's binary as a second process, so there `run` is
+//! called in a thread of the app with pipes instead of stdin/stdout (a crash in the core then
+//! ends the app).
 
 use crate::core;
 use serde::{Deserialize, Serialize};
@@ -63,12 +67,13 @@ pub enum Command {
     Stop,
 }
 
-static OUT: Mutex<()> = Mutex::new(());
+/// Where events go: stdout of the worker process, or the event pipe of the in-app worker.
+/// Only one worker runs at a time.
+static OUT: Mutex<Option<Box<dyn Write + Send>>> = Mutex::new(None);
 
 fn send(ev: &Event) {
-    let _g = OUT.lock().unwrap_or_else(|e| e.into_inner());
-    let mut out = std::io::stdout().lock();
-    if let Ok(line) = serde_json::to_string(ev) {
+    let mut g = OUT.lock().unwrap_or_else(|e| e.into_inner());
+    if let (Some(out), Ok(line)) = (g.as_mut(), serde_json::to_string(ev)) {
         let _ = writeln!(out, "{line}");
         let _ = out.flush();
     }
@@ -93,21 +98,28 @@ fn sleep_interruptible(stop: &AtomicBool, ms: u64) {
 }
 
 /// Entry point of the worker process.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn main() -> ! {
-    let stdin = std::io::stdin();
-    let mut lines = stdin.lock().lines();
-    let cfg: ConnectConfig = match lines.next().and_then(|l| l.ok()).and_then(|l| serde_json::from_str(&l).ok()) {
+    let code = run(std::io::BufReader::new(std::io::stdin()), std::io::stdout());
+    std::process::exit(code);
+}
+
+/// One connection attempt: settings as the first JSON line of `input`, then commands;
+/// events go as JSON lines to `out`. Returns the exit code of the worker process.
+pub fn run(mut input: impl BufRead + Send + 'static, out: impl Write + Send + 'static) -> i32 {
+    let mut first = String::new();
+    let cfg: ConnectConfig = match input.read_line(&mut first).ok().and_then(|_| serde_json::from_str(&first).ok()) {
         Some(c) => c,
-        None => std::process::exit(2),
+        None => return 2,
     };
-    drop(lines);
+    *OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(out));
 
     let stop = Arc::new(AtomicBool::new(false));
     let tx = Arc::new(Mutex::new(VecDeque::<u8>::new()));
     {
         let (stop, tx) = (stop.clone(), tx.clone());
         thread::spawn(move || {
-            for line in std::io::stdin().lock().lines() {
+            for line in input.lines() {
                 let Ok(line) = line else { break };
                 match serde_json::from_str::<Command>(&line) {
                     Ok(Command::Tx { bytes }) => tx.lock().unwrap().extend(bytes),
@@ -130,7 +142,9 @@ pub fn main() -> ! {
     #[cfg(windows)]
     let (was_connected, reason) = run_once(&cfg, &stop, &tx);
     send(&Event::Ended { was_connected, reason, logs: core::take_logs() });
-    std::process::exit(0);
+    // closing the output tells the GUI that this worker is done
+    *OUT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    0
 }
 
 /// One connection: open, find RTT, read/write until error, stop or watchdog.

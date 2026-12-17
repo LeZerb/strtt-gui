@@ -67,6 +67,16 @@ async function loadSettings() {
     if (el.type === "checkbox") el.checked = !!v; else el.value = v;
   }
   if (s.collapsed) document.body.classList.add("collapsed");
+  // Android has no USB access to the ST-LINK: only the ST-LINK server connection is possible
+  try {
+    if ((await invoke("platform")) === "android") {
+      const tcp = $("tcp");
+      tcp.checked = true;
+      tcp.disabled = true;
+      tcp.closest("label").dataset.tip =
+        "On Android only the ST-LINK server connection is available. Set the server address (…) to the PC running the ST-LINK server.";
+    }
+  } catch (_) {}
   return s;
 }
 let settingsReady = false; // don't overwrite the file before it was read
