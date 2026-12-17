@@ -198,3 +198,11 @@ body.collapsed .flyout { display: none; }
 .term.nowrap { white-space: pre; word-break: normal; }
 .term.nowrap .line { width: max-content; min-width: 100%; box-sizing: border-box; }
 :is(.tools, .more-menu) label.inline:not(.check) { display: inline; color: var(--text); }
+
+/* Hex view index line: stays at the top while scrolling */
+.term .hexhead {
+  position: sticky; top: -6px; z-index: 2; margin-top: -6px; padding-top: 6px;
+  background: var(--term-bg); color: var(--muted); border-bottom: 1px solid var(--border);
+}
+.term .hexhead .hex, .term .hexhead .asc { color: var(--muted); }
+.term .hexhead .off:hover { color: var(--accent); }

@@ -129,7 +129,7 @@ function resetRenderState() {
   r = { open: null, lines: 0, hexN: hexPerRow() };
 }
 
-// Hex rows: as many bytes as fit into the output width, always an even number
+// Hex rows: the largest power of two (1, 2, 4, 8, 16, 32, …) that fits into the output width
 const TS_LEN = 15; // "[HH:MM:SS.mmm] "
 let chW = 0, chWFor = "";
 function charWidth() {
@@ -150,9 +150,11 @@ function hexPerRow() {
   const chars = Math.floor(avail / charWidth()) - 1; // keep one character spare
   const meta = ($("optTs").checked ? TS_LEN : 0) + 2 + ($("upCh").value === "all" ? 5 : 0);
   // a row is meta + n*3-1 (hex) + 3 (separator) + n (ASCII) = meta + 4n + 2
-  let n = Math.floor((chars - meta - 2) / 4);
-  n -= n % 2;
-  return Math.max(2, n);
+  const fit = Math.floor((chars - meta - 2) / 4);
+  // allowed row widths: powers of two (1, 2, 4, 8, 16, 32, …), the largest that fits
+  let n = 1;
+  while (n * 2 <= fit) n *= 2;
+  return n;
 }
 // Continuation lines start under the data, not under the timestamp
 function setHang(div, len) {
@@ -303,7 +305,7 @@ function renderOpen(hex, lb) {
         h.appendChild(byteSpan(hex2(b), o.start + i));
         a.appendChild(byteSpan(b, o.start + i, false));
       });
-      const padLen = Math.max(r.hexN, lb.len) * 3 - 1 - (o.bytes.length * 3 - 1);
+      const padLen = r.hexN * 3 - 1 - (o.bytes.length * 3 - 1);
       if (padLen > 0) h.appendChild(document.createTextNode(" ".repeat(padLen)));
     } else {
       h.textContent = toHex(o.bytes).padEnd(r.hexN * 3 - 1, " ");
@@ -333,7 +335,7 @@ function renderEntry(e) {
       const pos = e.pos + i;
       // break before this byte?
       const brk = r.open && ((lb.mode === "fixed" && pos >= lb.first && (pos - lb.first) % lb.len === 0)
-        || (lb.mode !== "fixed" && hex && r.open.bytes.length >= r.hexN)); // hex rows: as many bytes as fit
+        || (hex && r.open.bytes.length >= r.hexN)); // hex rows always wrap at the width (even count); line breaks end them earlier
       if (brk) { if (dirty) renderOpen(hex, lb); dirty = false; closeOpen(); }
       if (!r.open) { r.open = { ch: e.ch, ts: e.ts, start: pos, bytes: [], el: null, prefix: sel === "all" ? `ch${e.ch}│ ` : "" }; }
       r.open.bytes.push(b);
@@ -364,10 +366,30 @@ function renderEntry(e) {
   }
 }
 
+// Hex view: index line that stays at the top, with the offset of every column in the row
+function hexHeader() {
+  const div = document.createElement("div");
+  div.className = "line hexhead";
+  const meta = ($("optTs").checked ? TS_LEN : 0) + 2 + ($("upCh").value === "all" ? 5 : 0);
+  div.appendChild(document.createTextNode(" ".repeat(meta)));
+  const h = Object.assign(document.createElement("span"), { className: "hex" });
+  const a = Object.assign(document.createElement("span"), { className: "asc" });
+  for (let i = 0; i < r.hexN; i++) {
+    if (i) h.appendChild(document.createTextNode(" "));
+    h.appendChild(Object.assign(document.createElement("span"), { className: "off", textContent: hex2(i & 0xff) })).dataset.off = i;
+    a.appendChild(Object.assign(document.createElement("span"), { className: "off", textContent: (i & 0xf).toString(16).toUpperCase() })).dataset.off = i;
+  }
+  div.append(h, Object.assign(document.createElement("span"), { className: "sep", textContent: " │ " }), a);
+  return div;
+}
 function trimDom() {
   if (r.lines > MAX_DOM_LINES) {
     const remove = r.lines - MAX_DOM_LINES + 500;
-    for (let i = 0; i < remove && term.firstChild; i++) term.removeChild(term.firstChild);
+    for (let i = 0; i < remove; i++) {
+      const first = term.firstElementChild?.classList.contains("hexhead") ? term.children[1] : term.firstChild;
+      if (!first) break;
+      term.removeChild(first);
+    }
     r.lines -= remove;
   }
 }
@@ -392,6 +414,7 @@ function rerender() {
   applyWrap();
   term.textContent = "";
   resetRenderState();
+  if ($("optHex").checked) term.appendChild(hexHeader());
   pending = [];
   for (const e of entries) renderEntry(e);
   trimDom();
@@ -560,7 +583,7 @@ $("btnSendText").addEventListener("click", sendText);
 $("btnSendHex").addEventListener("click", sendHex);
 $("btnClear").addEventListener("click", () => { entries = []; rerender(); });
 $("btnCopy").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText([...term.children].map((d) => d.innerText).join("\n")); sysLog("info", "Output copied to the clipboard."); }
+  try { await navigator.clipboard.writeText([...term.children].filter((d) => !d.classList.contains("hexhead")).map((d) => d.innerText).join("\n")); sysLog("info", "Output copied to the clipboard."); }
   catch (err) { sysLog("error", "Copy failed: " + err); }
 });
 $("txText").addEventListener("keydown", (e) => {
@@ -936,6 +959,7 @@ document.addEventListener("wheel", () => { if (tipEl) hideTip(); }, { passive: t
   setDd(s.probe || "auto");
   setStatus("disconnected", "Disconnected");
   updateForm();
+  rerender();
   await loadNicks();
   await refreshProbes(); // also preselects the last ST-LINK or keeps it as manual serial
   settingsReady = true;
@@ -957,6 +981,12 @@ document.addEventListener("wheel", () => { if (tipEl) hideTip(); }, { passive: t
   function charAt(x, y) {
     const el = document.elementFromPoint(x, y);
     if (!el || !term.contains(el)) return null;
+    if (el.closest(".hexhead")) {
+      const off = el.closest(".off[data-off]");
+      if (!off) return null;
+      const n = +off.dataset.off;
+      return { key: off, rect: off.getBoundingClientRect(), text: `0x${n.toString(16).toUpperCase().padStart(2, "0")} = ${n}`, color: getComputedStyle(off).color };
+    }
     const box = el.closest(".tofu");
     if (box) return { key: box, rect: box.getBoundingClientRect(), node: box, color: getComputedStyle(box).color };
     const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
@@ -981,7 +1011,7 @@ document.addEventListener("wheel", () => { if (tipEl) hideTip(); }, { passive: t
     mag.textContent = "";
     mag.style.fontSize = fs + "px";
     mag.style.color = c.color;
-    if (c.node) mag.appendChild(c.node.cloneNode(true)); else mag.textContent = c.ch;
+    if (c.node) mag.appendChild(c.node.cloneNode(true)); else mag.textContent = c.text ?? c.ch;
     mag.hidden = false;
     const w = mag.offsetWidth, h = mag.offsetHeight;
     let left = c.rect.left + c.rect.width / 2 - w / 2;
