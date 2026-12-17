@@ -13,7 +13,10 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
   everything that can be read without opening the probe: model, serial number, VID:PID, USB revision,
   driver and version, USB location, virtual COM port, drive and volume label, firmware version and build
   (from DETAILS.TXT), board (from MBED.HTM) and USB interfaces. The card stays open until another probe is
-  hovered (or ×, Esc, click elsewhere). “Automatic” uses the first probe found; the serial can also be typed in.
+  hovered (or ×, Esc, click elsewhere). “Automatic” uses the first probe found; hovering it highlights the probe
+  it would pick (asked from the ST-LINK server, or in libusb order for USB). The serial can also be typed in.
+- **Nicknames**: set in the info card. Saved in `strtt-gui-nicknames.json` next to the exe (serial → nickname).
+  The list shows nickname, otherwise the volume label, otherwise the model note (e.g. “no mass storage”).
 - **Connection**: via the ST-LINK server by default (shared with the IDE, port 7184), or USB directly, access port
   (e.g. 1 for STM32H7/H5), poll interval.
 - **RTT search**: RAM start address and search range in KB.

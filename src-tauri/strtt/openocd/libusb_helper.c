@@ -386,3 +386,48 @@ int jtag_libusb_handle_events_completed(int *completed)
 {
 	return libusb_handle_events_completed(jtag_libusb_context, completed);
 }
+
+/* strtt-gui: report which ST-LINK a USB connection without a serial number
+ * would pick. Mirrors jtag_libusb_open(): libusb enumeration order, the first
+ * probe with a known VID:PID that can be opened. Returns 1 and the serial in
+ * out, or 0 if none would be picked. */
+int strtt_usb_first_serial(char *out, int out_len)
+{
+	static const uint16_t pids[] = {0x3748, 0x374B, 0x3752, 0x374D, 0x374E, 0x374F,
+									0x3753, 0x3754, 0x3755, 0x3757};
+	struct libusb_context *ctx = NULL;
+	struct libusb_device **list = NULL;
+	int found = 0;
+
+	if (!out || out_len < 1)
+		return 0;
+	out[0] = '\0';
+	if (libusb_init(&ctx) < 0)
+		return 0;
+	ssize_t cnt = libusb_get_device_list(ctx, &list);
+	for (ssize_t i = 0; i < cnt && !found; i++)
+	{
+		struct libusb_device_descriptor d;
+		if (libusb_get_device_descriptor(list[i], &d) != 0 || d.idVendor != 0x0483)
+			continue;
+		bool known = false;
+		for (size_t k = 0; k < sizeof(pids) / sizeof(pids[0]); k++)
+			known = known || d.idProduct == pids[k];
+		if (!known)
+			continue;
+		struct libusb_device_handle *h = NULL;
+		if (libusb_open(list[i], &h) != 0)
+			continue; /* in use elsewhere: OpenOCD skips it as well */
+		if (d.iSerialNumber)
+		{
+			int n = libusb_get_string_descriptor_ascii(h, d.iSerialNumber, (unsigned char *)out, out_len - 1);
+			out[n > 0 ? n : 0] = '\0';
+		}
+		libusb_close(h);
+		found = 1;
+	}
+	if (cnt >= 0)
+		libusb_free_device_list(list, 1);
+	libusb_exit(ctx);
+	return found;
+}

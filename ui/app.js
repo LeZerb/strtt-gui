@@ -494,16 +494,41 @@ let probes = [];
 let ddValue = "auto";
 let prevDd = null;
 let cardFor = null;
+let nicks = {};
+const nick = (sn) => (sn && nicks[sn]) || "";
 
 const short = (sn) => (sn.length > 14 ? sn.slice(0, 6) + "…" + sn.slice(-6) : sn);
+// Title parts: model without its "(…)" note, then nickname > volume label > that note
+function probeParts(p) {
+  const m = /^(.*?)\s*\(([^)]*)\)\s*$/.exec(p.model);
+  const base = m ? m[1] : p.model;
+  const vol = (p.details.find(([k]) => k === "Volume label") || [])[1] || "";
+  const n = nick(p.serial);
+  return { base, tag: n || vol || (m ? m[2] : ""), isNick: !!n };
+}
+function probeTitle(p) {
+  const { base, tag } = probeParts(p);
+  return base + (tag ? ` · ${tag}` : "") + (p.hint ? ` · ${p.hint}` : "");
+}
 function probeLabel(p) {
-  return `${p.model} · ${p.serial ? short(p.serial) : "no serial"}`;
+  const { base, tag } = probeParts(p);
+  return base + (tag ? ` · ${tag}` : "") + ` · ${p.serial ? short(p.serial) : "no serial"}`;
+}
+function fillTitle(el, p) {
+  const { base, tag, isNick } = probeParts(p);
+  el.textContent = base;
+  if (tag) {
+    el.append(" · ");
+    el.appendChild(Object.assign(document.createElement("span"), { className: isNick ? "nick" : "", textContent: tag }));
+  }
+  if (p.hint) el.append(` · ${p.hint}`);
 }
 function ddLabel() {
   if (ddValue === "auto") return "Automatic (first found)";
   if (ddValue === "manual") return "Manual serial number";
   const p = probes.find((x) => x.serial === ddValue);
-  return p ? probeLabel(p) + (p.hint ? ` · ${p.hint}` : "") : `${short(ddValue)} (not connected)`;
+  if (p) return probeLabel(p) + (p.hint ? ` · ${p.hint}` : "");
+  return nick(ddValue) ? `${nick(ddValue)} (not connected)` : `${short(ddValue)} (not connected)`;
 }
 function setDd(value) {
   ddValue = value;
@@ -522,21 +547,31 @@ function renderDdList() {
   const add = (value, title, sub, cls = "") => {
     const it = document.createElement("div");
     it.className = "dd-item " + cls + (value === ddValue ? " sel" : "");
-    it.textContent = title;
-    it.dataset.tip = value === "auto" ? "Use the first ST-LINK that is found when connecting."
+    const p = probes.find((x) => x.serial === value && value);
+    const t = Object.assign(document.createElement("span"), { className: "title" });
+    if (p) fillTitle(t, p); else t.textContent = title;
+    it.appendChild(t);
+    if (autoState && value === "auto") sub = autoState.text;
+    if (autoState && autoState.serial && value === autoState.serial) it.classList.add("autopick");
+    it.dataset.tip = value === "auto" ? "Use the first ST-LINK that is found when connecting. While you point at this entry, the probe it would pick is highlighted."
       : value === "manual" ? "Type the serial number yourself, e.g. for a probe that is not plugged in yet."
       : "Use this ST-LINK. Its details are shown in the card on the right.";
     if (sub) { const s = document.createElement("span"); s.className = "sub"; s.textContent = sub; it.appendChild(s); }
+    it.dataset.serial = value;
     it.addEventListener("click", () => { setDd(value); closeDd(); if (value === "manual") $("manualSerial").focus(); });
-    const p = probes.find((x) => x.serial === value && value);
-    it.addEventListener("mouseenter", () => { if (p) showCard(p, it); });
+    if (value === "auto") {
+      it.addEventListener("mouseenter", () => showAutoPick(it));
+      it.addEventListener("mouseleave", clearAutoPick);
+    } else {
+      it.addEventListener("mouseenter", () => { if (p) showCard(p, it); });
+    }
     list.appendChild(it);
   };
   add("auto", "Automatic (first found)", "", "muted");
   if (probes.length) list.appendChild(Object.assign(document.createElement("div"), { className: "dd-sep" }));
   for (const p of probes) {
     if (!p.serial) continue;
-    add(p.serial, p.model + (p.hint ? ` · ${p.hint}` : ""), p.serial);
+    add(p.serial, probeTitle(p), p.serial);
   }
   const noSerial = probes.filter((p) => !p.serial).length;
   if (noSerial) {
@@ -554,10 +589,64 @@ function renderDdList() {
     list.appendChild(it);
   }
   if (ddValue !== "auto" && ddValue !== "manual" && !probes.some((p) => p.serial === ddValue)) {
-    add(ddValue, `${short(ddValue)} (not connected)`, ddValue, "muted");
+    add(ddValue, nick(ddValue) ? `${nick(ddValue)} (not connected)` : `${short(ddValue)} (not connected)`, ddValue, "muted");
   }
   list.appendChild(Object.assign(document.createElement("div"), { className: "dd-sep" }));
   add("manual", "Enter serial number manually …", "", "muted");
+}
+
+// ---------------------------------------------------------------------------
+// Nicknames (stored in strtt-gui-nicknames.json next to the exe)
+// ---------------------------------------------------------------------------
+// "Automatic": ask the core which probe it would pick and highlight it
+let autoSeq = 0;
+let autoState = null; // {serial, text} while "Automatic" is hovered
+async function showAutoPick(it) {
+  const seq = ++autoSeq;
+  const sub = it.querySelector(".sub") || it.appendChild(Object.assign(document.createElement("span"), { className: "sub" }));
+  sub.textContent = "Checking which ST-LINK would be used …";
+  let r;
+  try { r = await invoke("auto_pick", { tcp: $("tcp").checked, tcpPort: +$("tcpPort").value || 7184 }); }
+  catch (err) { r = { serial: "", used: false, note: String(err) }; }
+  if (seq !== autoSeq || !it.isConnected) return;
+  clearAutoPick(false);
+  if (!r.serial) { sub.textContent = r.note || "No ST-LINK would be found."; autoState = { serial: "", text: sub.textContent }; return; }
+  const p = probes.find((x) => x.serial.toUpperCase() === r.serial.toUpperCase());
+  const name = p ? (nick(p.serial) || short(p.serial)) : short(r.serial);
+  sub.textContent = `Would use: ${name}` + (r.used ? " (in use by another program, the connection would fail)" : "");
+  autoState = { serial: p ? p.serial : "", text: sub.textContent };
+  const target = [...document.querySelectorAll("#ddList .dd-item")].find((x) => p && x.dataset.serial === p.serial);
+  if (target) {
+    target.classList.add("autopick");
+    showCard(p, target);
+  }
+}
+function clearAutoPick(bump = true) {
+  if (bump) { autoSeq++; autoState = null; }
+  for (const x of document.querySelectorAll("#ddList .autopick")) x.classList.remove("autopick");
+}
+const nickTimers = {};
+function saveNickSoon(sn, value) {
+  const v = value.trim();
+  if (v) nicks[sn] = v; else delete nicks[sn];
+  $("ddLabel").textContent = ddLabel();
+  // update the list entry in place (re-rendering would move the card's anchor)
+  for (const it of document.querySelectorAll("#ddList .dd-item")) {
+    if (it.dataset.serial !== sn) continue;
+    const p = probes.find((x) => x.serial === sn);
+    const t = it.querySelector(".title");
+    if (p && t) fillTitle(t, p);
+  }
+  clearTimeout(nickTimers[sn]);
+  nickTimers[sn] = setTimeout(async () => {
+    delete nickTimers[sn];
+    try { await invoke("set_nickname", { serial: sn, nickname: v }); }
+    catch (err) { sysLog("error", "Saving the nickname failed: " + err); }
+  }, 500);
+}
+async function loadNicks() {
+  try { nicks = (await invoke("get_nicknames")) || {}; }
+  catch (err) { sysLog("error", "Loading nicknames failed: " + err); nicks = {}; }
 }
 
 async function refreshProbes() {
@@ -567,7 +656,8 @@ async function refreshProbes() {
   if (!$("ddList").hidden) renderDdList();
   if (cardFor) {
     const p = probes.find((x) => x.serial === cardFor.serial && x.details.at(-1)?.[1] === cardFor.details.at(-1)?.[1]);
-    if (p) fillCard(p); else hideCard();
+    // don't rebuild the card while the nickname is being typed
+    if (p) { if (document.activeElement?.id !== "nickname") fillCard(p); } else hideCard();
   }
 }
 
@@ -598,7 +688,21 @@ function fillCard(p) {
     tr.insertCell().textContent = k;
     tr.insertCell().textContent = v;
   }
-  f.append(x, h, sub, t);
+  f.append(x, h, sub);
+  if (p.serial) {
+    const nr = Object.assign(document.createElement("div"), { className: "nickrow" });
+    const lab = Object.assign(document.createElement("label"), { htmlFor: "nickname", textContent: "Nickname" });
+    lab.dataset.tip = "Your own name for this ST-LINK, shown under the serial number in the list.";
+    const inp = Object.assign(document.createElement("input"), {
+      id: "nickname", value: nick(p.serial), maxLength: 40, spellcheck: false, placeholder: "Name for this ST-LINK",
+    });
+    inp.dataset.tip = "Your own name for this ST-LINK. It is shown under the serial number in the list and saved in strtt-gui-nicknames.json next to the program. Leave empty to remove it.";
+    inp.addEventListener("input", () => saveNickSoon(p.serial, inp.value));
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); });
+    nr.append(lab, inp);
+    f.appendChild(nr);
+  }
+  f.appendChild(t);
   if (p.serial) {
     const row = Object.assign(document.createElement("div"), { className: "row use" });
     const use = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Use this ST-LINK" });
@@ -694,5 +798,6 @@ document.addEventListener("wheel", hideTip, { passive: true });
   saveSettings();
   setStatus("disconnected", "Disconnected");
   updateForm();
+  await loadNicks();
   await refreshProbes();
 })();

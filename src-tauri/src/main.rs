@@ -1,6 +1,7 @@
 // strtt GUI: RTT terminal for ST-LINK with built-in strtt core and auto-reconnect.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autopick;
 mod core;
 mod stlink;
 mod worker;
@@ -287,6 +288,52 @@ fn send(state: State<'_, AppState>, data: Vec<u8>) -> Result<(), String> {
     write_cmd(stdin, &worker::Command::Tx { bytes: data }).map_err(|e| format!("Send failed: {e}"))
 }
 
+// ---------------------------------------------------------------------------
+// Nicknames: serial -> nickname, stored as JSON next to the exe (portable)
+// ---------------------------------------------------------------------------
+const NICK_FILE: &str = "strtt-gui-nicknames.json";
+
+fn nick_path() -> Result<std::path::PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(exe.parent().ok_or("no exe folder")?.join(NICK_FILE))
+}
+
+fn load_nicks() -> std::collections::BTreeMap<String, String> {
+    nick_path()
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_nicknames() -> std::collections::BTreeMap<String, String> {
+    load_nicks()
+}
+
+#[tauri::command]
+fn set_nickname(serial: String, nickname: String) -> Result<(), String> {
+    let serial = serial.trim().to_string();
+    if serial.is_empty() {
+        return Err("No serial number selected.".into());
+    }
+    let mut map = load_nicks();
+    let nick = nickname.trim();
+    if nick.is_empty() {
+        map.remove(&serial);
+    } else {
+        map.insert(serial, nick.to_string());
+    }
+    let path = nick_path()?;
+    let text = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| format!("Could not save {}: {e}", path.display()))
+}
+
+#[tauri::command]
+async fn auto_pick(tcp: bool, tcp_port: u16) -> Result<autopick::AutoPick, String> {
+    tauri::async_runtime::spawn_blocking(move || autopick::pick(tcp, tcp_port)).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn list_stlinks() -> Result<Vec<stlink::StLinkInfo>, String> {
     tauri::async_runtime::spawn_blocking(stlink::list).await.map_err(|e| e.to_string())
@@ -298,7 +345,7 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![connect, disconnect, send, update_config, list_stlinks])
+        .invoke_handler(tauri::generate_handler![connect, disconnect, send, update_config, list_stlinks, auto_pick, get_nicknames, set_nickname])
         .on_window_event(|win, ev| {
             if let tauri::WindowEvent::Destroyed = ev {
                 use tauri::Manager;

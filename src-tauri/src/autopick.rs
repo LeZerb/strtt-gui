@@ -1,0 +1,91 @@
+//! Which ST-LINK would "Automatic" pick? Mirrors what the core does when no
+//! serial number is set:
+//! - via the ST-LINK server: the first device in the server's list with a
+//!   known VID:PID (and the connection fails if that one is in exclusive use),
+//! - via USB: the first device in libusb order with a known VID:PID that can
+//!   be opened.
+
+use serde::Serialize;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
+
+const ST_VID: u16 = 0x0483;
+const PIDS: [u16; 10] = [0x3748, 0x374B, 0x3752, 0x374D, 0x374E, 0x374F, 0x3753, 0x3754, 0x3755, 0x3757];
+
+#[derive(Serialize, Debug, Default)]
+pub struct AutoPick {
+    /// Serial number of the probe that would be picked (empty if none)
+    pub serial: String,
+    /// Probe is in exclusive use by another program (server mode only)
+    pub used: bool,
+    /// Explanation when nothing would be picked
+    pub note: String,
+}
+
+extern "C" {
+    fn strtt_usb_first_serial(out: *mut std::os::raw::c_char, out_len: std::os::raw::c_int) -> std::os::raw::c_int;
+}
+
+fn usb() -> AutoPick {
+    let mut buf = [0 as std::os::raw::c_char; 128];
+    let ok = unsafe { strtt_usb_first_serial(buf.as_mut_ptr(), buf.len() as _) };
+    if ok == 0 {
+        return AutoPick { note: "No free ST-LINK found on USB.".into(), ..Default::default() };
+    }
+    let s = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().trim().to_string();
+    AutoPick { serial: s, ..Default::default() }
+}
+
+fn cmd(s: &mut TcpStream, out: &[u8], resp: usize, status: bool) -> std::io::Result<Vec<u8>> {
+    s.write_all(out)?;
+    let mut r = vec![0u8; resp];
+    s.read_exact(&mut r)?;
+    if status && u32::from_le_bytes([r[0], r[1], r[2], r[3]]) != 0 {
+        return Err(std::io::Error::other("server status error"));
+    }
+    Ok(r)
+}
+
+fn server(port: u16) -> AutoPick {
+    let run = || -> std::io::Result<AutoPick> {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(400))?;
+        s.set_read_timeout(Some(Duration::from_secs(1)))?;
+        s.set_nodelay(true)?;
+        cmd(&mut s, &[0x06, 1, 0, 0], 16, false)?; // server version
+        cmd(&mut s, &[0x00, 0], 4, true)?; // refresh device list (keep it)
+        let n = cmd(&mut s, &[0x01], 4, false)?;
+        let n = u32::from_le_bytes([n[0], n[1], n[2], n[3]]).min(255);
+        for i in 0..n {
+            let mut q = [0u8; 8];
+            q[0] = 0x02;
+            q[1] = i as u8;
+            q[4..8].copy_from_slice(&41u32.to_le_bytes());
+            let r = cmd(&mut s, &q, 45, true)?;
+            let vid = u16::from_le_bytes([r[40], r[41]]);
+            let pid = u16::from_le_bytes([r[42], r[43]]);
+            if vid != ST_VID || !PIDS.contains(&pid) {
+                continue;
+            }
+            let raw = &r[8..40];
+            let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+            let serial = String::from_utf8_lossy(&raw[..end]).trim().to_string();
+            return Ok(AutoPick { serial, used: r[44] != 0, note: String::new() });
+        }
+        Ok(AutoPick { note: "The ST-LINK server sees no ST-LINK.".into(), ..Default::default() })
+    };
+    run().unwrap_or_else(|_| AutoPick {
+        note: format!("ST-LINK server not reachable on port {port}."),
+        ..Default::default()
+    })
+}
+
+pub fn pick(tcp: bool, port: u16) -> AutoPick {
+    #[cfg(not(windows))]
+    if std::env::var_os("STRTT_GUI_DEMO").is_some() {
+        let first = crate::stlink::list().into_iter().find(|p| !p.serial.is_empty());
+        return AutoPick { serial: first.map(|p| p.serial).unwrap_or_default(), ..Default::default() };
+    }
+    if tcp { server(port) } else { usb() }
+}
