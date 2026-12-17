@@ -44,7 +44,7 @@ jobs:
         run: |
           R=src-tauri/target/x86_64-pc-windows-gnu/release
           mkdir -p dist/strtt-gui
-          cp "$R/strtt-gui.exe" "$R/WebView2Loader.dll" README.md dist/strtt-gui/
+          cp "$R/strtt-gui.exe" "$R/WebView2Loader.dll" README.md LICENSE dist/strtt-gui/
           cd dist && zip -qr strtt-gui-win-x64.zip strtt-gui
 
       - uses: actions/upload-artifact@v4

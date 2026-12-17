@@ -82,4 +82,5 @@ With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect ta
 - `ui/` – user interface (plain HTML/CSS/JS, no build step).
 
 ## License
-The strtt core is GPL-3.0 (see [LICENSE](https://github.com/LeZerb/strtt-gui/blob/main/LICENSE)), so the built exe is GPL-3.0 as well.
+GPL-3.0, see [LICENSE](https://github.com/LeZerb/strtt-gui/blob/main/LICENSE). The vendored strtt core is
+GPL-3.0 as well (`src-tauri/strtt/LICENSE`).
