@@ -1,8 +1,31 @@
+Based on [strtt](https://github.com/phryniszak/strtt) by phryniszak, licensed under the GNU General Public License v3.0.
+
 # strtt GUI
 
-RTT terminal for STM32 via ST-LINK with auto-reconnect. The strtt core
-([phryniszak/strtt](https://github.com/phryniszak/strtt): ST-LINK driver from OpenOCD + RTT logic)
-and libusb are built into the exe, no separate `strtt.exe` is needed.
+A Windows RTT terminal for STM32 targets via ST-LINK. It shows SEGGER RTT output as text or hex, sends text or raw bytes
+back to the target, and reconnects on its own when the target resets or the probe is unplugged. The strtt core and
+libusb are built into a single portable exe, so no separate `strtt.exe` and no installation are needed.
+
+## Things that are easy to miss
+
+- **Right-click a byte to align records.** With the line break set to *Fixed length*, right-clicking any received
+  byte (hex or character) makes it the first byte of a line, so fixed-size records line up in columns.
+- **Rest the pointer for 2 seconds.** Every control shows a one-sentence tooltip, and any character in the output
+  (timestamp, hex, text or a non-printable box) is shown twice as large just above it. The magnifier is skipped when
+  the font is already large. The delay is `HOVER_DELAY_MS` in `ui/app.js`.
+- **Rulers stay on top.** The hex view has an index line with the column offsets (hover shows hex and decimal). In text
+  view with fixed-length lines, an editor-style ruler (`0....5....10...15`) replaces it.
+- **Hex rows use power-of-two widths.** A row holds the largest power of two bytes (1, 2, 4, 8, 16, 32, …) that fits the
+  window, so offsets stay easy to read when you resize.
+- **Line breaks are flexible.** Break after LF, CR, NUL, a custom hex byte, a fixed number of bytes, or never.
+- **The ST-LINK selection follows the probe.** When a chosen probe is unplugged, its serial is kept as the manual serial
+  and it is selected again when it comes back. Connections retry automatically, with an optional no-data watchdog.
+- **Probes get names.** Hover a probe in the list for an info card where you can set a nickname. The list shows the
+  nickname, otherwise the drive's volume label. Nicknames are saved in `strtt-gui-nicknames.json` and all other settings
+  in `strtt-gui-settings.json`, both next to the exe.
+- **The "…" menus.** Toolbar buttons that do not fit the window move into a "…" menu, and the "…" above the port field
+  sets the ST-LINK server address (default `127.0.0.1`).
+- **Ctrl+B** shows or hides the settings panel. The version at its bottom tells you exactly which build you are running.
 
 ## Usage (Windows x64)
 
@@ -50,7 +73,7 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
 ## Building
 
 Windows exe on Linux (Debian/Ubuntu, needs `mingw-w64`, `curl`, `make`, Rust):
-```
+```bash
 sudo apt install mingw-w64
 ./scripts/build-windows.sh
 ```
@@ -60,7 +83,7 @@ The script builds a static libusb for mingw once, then the exe
 Tested with Rust 1.97 and mingw-w64 GCC 13 (win32 threads, the Debian/Ubuntu default).
 
 **GitHub**: `.github/workflows/build-windows.yml` runs the same build on every push and pull request
-(Ubuntu runner, mingw-w64) and uploads `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + README) as an
+(Ubuntu runner, mingw-w64) and uploads `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + README + LICENSE) as an
 artifact under *Actions*. Pushing a tag like `v1.0.0` also creates a release with `strtt-gui-win-x64.zip`.
 The version shown at the bottom of the settings panel is the tag name for tag builds, otherwise
 `git describe` (or `dev`), followed by the short commit hash.
