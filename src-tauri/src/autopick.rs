@@ -47,9 +47,10 @@ fn cmd(s: &mut TcpStream, out: &[u8], resp: usize, status: bool) -> std::io::Res
     Ok(r)
 }
 
-fn server(port: u16) -> AutoPick {
+fn server(host: &str, port: u16) -> AutoPick {
     let run = || -> std::io::Result<AutoPick> {
-        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let ip = crate::core::resolve_host(host, port).map_err(std::io::Error::other)?;
+        let addr = SocketAddr::new(ip.parse().map_err(std::io::Error::other)?, port);
         let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(400))?;
         s.set_read_timeout(Some(Duration::from_secs(1)))?;
         s.set_nodelay(true)?;
@@ -76,16 +77,16 @@ fn server(port: u16) -> AutoPick {
         Ok(AutoPick { note: "The ST-LINK server sees no ST-LINK.".into(), ..Default::default() })
     };
     run().unwrap_or_else(|_| AutoPick {
-        note: format!("ST-LINK server not reachable on port {port}."),
+        note: format!("ST-LINK server not reachable at {host}:{port}."),
         ..Default::default()
     })
 }
 
-pub fn pick(tcp: bool, port: u16) -> AutoPick {
+pub fn pick(tcp: bool, host: &str, port: u16) -> AutoPick {
     #[cfg(not(windows))]
     if std::env::var_os("STRTT_GUI_DEMO").is_some() {
         let first = crate::stlink::list().into_iter().find(|p| !p.serial.is_empty());
         return AutoPick { serial: first.map(|p| p.serial).unwrap_or_default(), ..Default::default() };
     }
-    if tcp { server(port) } else { usb() }
+    if tcp { server(host, port) } else { usb() }
 }

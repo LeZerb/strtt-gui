@@ -3909,6 +3909,16 @@ static int stlink_usb_usb_open(void *handle, struct hl_interface_param_s *param)
 }
 
 /** */
+/* strtt-gui: address of the ST-LINK server (IPv4, resolved by the GUI); upstream always used 127.0.0.1 */
+static char strtt_tcp_host[64] = "127.0.0.1";
+void strtt_set_tcp_host(const char *host)
+{
+	if (!host || !*host)
+		host = "127.0.0.1";
+	strncpy(strtt_tcp_host, host, sizeof(strtt_tcp_host) - 1);
+	strtt_tcp_host[sizeof(strtt_tcp_host) - 1] = '\0';
+}
+
 static int stlink_tcp_open(void *handle, struct hl_interface_param_s *param)
 {
 	struct stlink_usb_handle_s *h = handle;
@@ -3966,7 +3976,7 @@ static int stlink_tcp_open(void *handle, struct hl_interface_param_s *param)
 	memset(&serv, 0, sizeof(struct sockaddr_in));
 	serv.sin_family = AF_INET;
 	serv.sin_port = htons(param->stlink_tcp_port);
-	serv.sin_addr.s_addr = inet_addr("127.0.0.1");
+	serv.sin_addr.s_addr = inet_addr(strtt_tcp_host); /* strtt-gui */
 
 	LOG_DEBUG("socket : %x", h->tcp_backend_priv.fd);
 

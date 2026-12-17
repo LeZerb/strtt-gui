@@ -18,12 +18,19 @@ pub const WORKER_ARG: &str = "--rtt-worker";
 /// Error code of the core for "down channel does not exist"
 const ERR_NO_DOWN_CHANNEL: i32 = -2000;
 
+fn default_host() -> String {
+    "127.0.0.1".into()
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectConfig {
     pub serial: String,
     pub tcp: bool,
     pub tcp_port: u16,
+    /// ST-LINK server address (name or IP), default 127.0.0.1
+    #[serde(default = "default_host")]
+    pub tcp_host: String,
     pub ap: u8,
     pub ram_start: u32,
     pub ram_kb: u32,
@@ -136,6 +143,12 @@ fn run_once(cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<VecDeque<u8>>) ->
         Some(r) => r,
         None => return (false, Some("could not create the strtt core".into())),
     };
+    if cfg.tcp {
+        match core::resolve_host(&cfg.tcp_host, cfg.tcp_port) {
+            Ok(ip) => core::set_tcp_host(&ip),
+            Err(e) => return (false, Some(e)),
+        }
+    }
     if let Err(e) = rtt.open(cfg.tcp, cfg.tcp_port) {
         return (false, Some(format!("could not open the ST-LINK ({})", core::err_text(e))));
     }

@@ -475,6 +475,7 @@ function buildCfg() {
     serial: selectedSerial(),
     tcp: $("tcp").checked,
     tcpPort: parseInt($("tcpPort").value, 10) || 7184,
+    tcpHost: $("tcpHost").value.trim() || "127.0.0.1",
     ap: parseInt($("ap").value, 10) || 0,
     ramStart: parseNum($("ramstart").value) >>> 0,
     ramKb: parseNum($("ramsize").value) >>> 0,
@@ -646,6 +647,7 @@ const lastValid = new Map();
 const TEXT_RULES = {
   ramstart: (v) => { const n = parseNum(v); return NUM.test(v.trim()) && n >= 0 && n <= 0xffffffff ? "0x" + n.toString(16).toUpperCase().padStart(8, "0") : null; },
   ramsize: (v) => { const n = parseNum(v); return NUM.test(v.trim()) ? String(Math.min(4096, Math.max(1, n))) : null; },
+  tcpHost: (v) => { const t = v.trim(); return t === "" ? "127.0.0.1" : /^[A-Za-z0-9.-]{1,63}$/.test(t) ? t : null; },
   lbByte: (v) => { const t = v.trim().replace(/^0x/i, ""); return /^[0-9a-f]{1,2}$/i.test(t) ? "0x" + t.toUpperCase().padStart(2, "0") : null; },
 };
 function fixEntry(el) {
@@ -662,13 +664,13 @@ function fixEntry(el) {
   if (v !== el.value) { el.value = v; el.dispatchEvent(new Event("input")); }
   lastValid.set(el, el.value);
 }
-for (const el of document.querySelectorAll('input[type="number"], #ramstart, #ramsize, #lbByte')) {
+for (const el of document.querySelectorAll('input[type="number"], #ramstart, #ramsize, #lbByte, #tcpHost')) {
   lastValid.set(el, el.value);
   el.addEventListener("focus", () => lastValid.set(el, el.value));
   el.addEventListener("keydown", (e) => { if (e.key === "Enter") fixEntry(el); });
 }
 // capture phase: runs before the other change handlers, so they see the corrected value
-document.addEventListener("change", (e) => { if (e.target.matches?.('input[type="number"], #ramstart, #ramsize, #lbByte')) fixEntry(e.target); }, true);
+document.addEventListener("change", (e) => { if (e.target.matches?.('input[type="number"], #ramstart, #ramsize, #lbByte, #tcpHost')) fixEntry(e.target); }, true);
 $("lbLen").addEventListener("change", clampFirst);
 $("lbFirst").addEventListener("change", clampFirst);
 // hex rows follow the output width (and font size)
@@ -796,7 +798,7 @@ async function showAutoPick(it) {
   const sub = it.querySelector(".sub") || it.appendChild(Object.assign(document.createElement("span"), { className: "sub" }));
   sub.textContent = "Checking which ST-LINK would be used …";
   let r;
-  try { r = await invoke("auto_pick", { tcp: $("tcp").checked, tcpPort: +$("tcpPort").value || 7184 }); }
+  try { r = await invoke("auto_pick", { tcp: $("tcp").checked, tcpHost: $("tcpHost").value.trim() || "127.0.0.1", tcpPort: +$("tcpPort").value || 7184 }); }
   catch (err) { r = { serial: "", used: false, note: String(err) }; }
   if (seq !== autoSeq || !it.isConnected) return;
   clearAutoPick(false);
@@ -1179,4 +1181,23 @@ var toolbar = (() => {
   const soon = () => { clearTimeout(t); t = setTimeout(layout, 30); };
   new ResizeObserver(soon).observe(tools);
   return { layout: soon };
+})();
+
+// "…" next to the server port: ST-LINK server address (hidden, rarely needed)
+(() => {
+  const btn = $("btnHost"), pop = $("hostPop");
+  const show = () => {
+    pop.hidden = false;
+    const r = btn.getBoundingClientRect();
+    pop.style.left = `${r.right - pop.offsetWidth}px`;
+    pop.style.top = `${r.bottom + 4}px`;
+    clampFixed(pop);
+    $("tcpHost").focus();
+  };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); pop.hidden ? show() : (pop.hidden = true); });
+  document.addEventListener("mousedown", (e) => { if (!pop.hidden && !pop.contains(e.target) && e.target !== btn) pop.hidden = true; });
+  $("tcpHost").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") pop.hidden = true; });
+  const mark = () => btn.classList.toggle("set", !["", "127.0.0.1", "localhost"].includes($("tcpHost").value.trim()));
+  $("tcpHost").addEventListener("input", mark);
+  setTimeout(mark, 500);
 })();

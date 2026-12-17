@@ -355,8 +355,8 @@ fn set_settings(settings: serde_json::Value) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn auto_pick(tcp: bool, tcp_port: u16) -> Result<autopick::AutoPick, String> {
-    tauri::async_runtime::spawn_blocking(move || autopick::pick(tcp, tcp_port)).await.map_err(|e| e.to_string())
+async fn auto_pick(tcp: bool, tcp_host: String, tcp_port: u16) -> Result<autopick::AutoPick, String> {
+    tauri::async_runtime::spawn_blocking(move || autopick::pick(tcp, &tcp_host, tcp_port)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

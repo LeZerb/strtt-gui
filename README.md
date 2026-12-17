@@ -17,7 +17,8 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
   it would pick (asked from the ST-LINK server, or in libusb order for USB). The serial can also be typed in.
 - **Nicknames**: set in the info card. Saved in `strtt-gui-nicknames.json` next to the exe (serial → nickname).
   The list shows nickname, otherwise the volume label, otherwise the model note (e.g. “no mass storage”).
-- **Connection**: via the ST-LINK server by default (shared with the IDE, port 7184), or USB directly, access port
+- **Connection**: via the ST-LINK server by default (shared with the IDE, port 7184; the “…” above the port sets
+  the server address, default 127.0.0.1), or USB directly, access port
   (e.g. 1 for STM32H7/H5), poll interval.
 - **RTT search**: RAM start address and search range in KB.
 - **Channels**: which up channel is shown (or all) and which down channel data is sent to.

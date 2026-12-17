@@ -207,3 +207,13 @@ body.collapsed .flyout { display: none; }
 .term .hexhead .hex, .term .hexhead .asc { color: var(--muted); }
 .term .hexhead .off:hover { color: var(--accent); }
 .term .ruler .rdot { opacity: .55; }
+
+/* "…" next to the server port and its popup */
+.lblrow { display: flex; align-items: flex-end; justify-content: space-between; }
+.btn.tiny { padding: 0 6px; height: 18px; line-height: 16px; font-size: 11px; margin: 0 0 3px; }
+.btn.tiny.set { border-color: var(--accent); color: var(--accent); }
+.hostpop {
+  position: fixed; z-index: 45; width: 240px; padding: 8px 10px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / .18);
+}
+.hostpop label { margin-top: 0; }

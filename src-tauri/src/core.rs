@@ -10,6 +10,7 @@ extern "C" {
     fn strtt_set_log_hook(hook: Option<LogHookFn>);
     fn strtt_set_debug_level(level: c_int);
     fn strtt_set_serial(serial: *const c_char);
+    fn strtt_set_tcp_host(host: *const c_char);
     fn strtt_create(ram_start: u32, ap: u8) -> *mut c_void;
     fn strtt_destroy(h: *mut c_void);
     fn strtt_open(h: *mut c_void, use_tcp: c_int, tcp_port: u16) -> c_int;
@@ -20,6 +21,24 @@ extern "C" {
 
 pub fn set_debug_level(level: i32) {
     unsafe { strtt_set_debug_level(level) }
+}
+
+/// ST-LINK server address; must be an IPv4 address (see `resolve_host`)
+pub fn set_tcp_host(ip: &str) {
+    let s = CString::new(ip.trim()).unwrap_or_default();
+    unsafe { strtt_set_tcp_host(s.as_ptr()) }
+}
+
+/// Host name or address -> IPv4 address text (the core only speaks IPv4)
+pub fn resolve_host(host: &str, port: u16) -> Result<String, String> {
+    use std::net::ToSocketAddrs;
+    let host = if host.trim().is_empty() { "127.0.0.1" } else { host.trim() };
+    (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("cannot resolve {host}: {e}"))?
+        .find(|a| a.is_ipv4())
+        .map(|a| a.ip().to_string())
+        .ok_or_else(|| format!("{host} has no IPv4 address"))
 }
 
 pub fn set_serial(serial: &str) {
