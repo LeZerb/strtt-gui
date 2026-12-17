@@ -1,2 +1,8 @@
+# build output
 src-tauri/target/
 src-tauri/gen/
+dist/
+# written next to the exe at runtime
+strtt-gui-settings.json
+strtt-gui-nicknames.json
+*.tmp

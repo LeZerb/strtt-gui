@@ -57,6 +57,13 @@ sudo apt install mingw-w64
 The script builds a static libusb for mingw once, then the exe
 (`src-tauri/target/x86_64-pc-windows-gnu/release/strtt-gui.exe` + `WebView2Loader.dll`).
 
+Tested with Rust 1.97 and mingw-w64 GCC 13 (win32 threads, the Debian/Ubuntu default).
+
+**GitHub**: `.github/workflows/build-windows.yml` runs the same build on every push and pull request
+(Ubuntu runner, mingw-w64) and uploads `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + README) as an
+artifact under *Actions*. Pushing a tag like `v1.0.0` also creates a release with `strtt-gui-win-x64.zip`.
+The workflow expects this folder (with `src-tauri/`, `ui/`, `scripts/`) to be the repository root.
+
 Linux (for development): `sudo apt install libwebkit2gtk-4.1-dev libusb-1.0-0-dev`, then `cd src-tauri && cargo run`.
 With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect talks to a simulated target
 (`STRTT_GUI_DEMO=crash` simulates a crashing core).
