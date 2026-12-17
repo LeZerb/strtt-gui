@@ -1,12 +1,12 @@
 # Builds the portable Windows x64 exe (cross-compiled with mingw-w64 on Linux, the same way as
-# scripts/build-windows.sh) and uploads it as an artifact. A pushed tag "v*" also creates a
-# GitHub release with the zip attached.
+# scripts/build-windows.sh) and uploads it as an artifact. A pushed tag also creates a
+# GitHub release with the zip attached (tags like "v1.0.0" or "1.0.0").
 name: Build Windows x64
 
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
+    tags: ["v*", "[0-9]*"]
   pull_request:
   workflow_dispatch:
 
@@ -17,7 +17,9 @@ jobs:
   windows-x64:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # tags for the version shown in the settings panel
 
       - name: Install mingw-w64
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64
@@ -27,7 +29,7 @@ jobs:
           targets: x86_64-pc-windows-gnu
 
       - name: Cache static libusb (mingw)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/strtt-gui/libusb-mingw
           key: libusb-1.0.29-mingw-${{ runner.os }}
@@ -47,14 +49,15 @@ jobs:
           cp "$R/strtt-gui.exe" "$R/WebView2Loader.dll" README.md LICENSE dist/strtt-gui/
           cd dist && zip -qr strtt-gui-win-x64.zip strtt-gui
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: strtt-gui-win-x64
           path: dist/strtt-gui/
           if-no-files-found: error
 
       - name: Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/strtt-gui-win-x64.zip
+          fail_on_unmatched_files: true
