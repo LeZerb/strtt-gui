@@ -1,6 +1,7 @@
 # build output
 src-tauri/target/
 src-tauri/gen/
+tools/stlink-forward/target/
 dist/
 # written next to the exe at runtime
 strtt-gui-settings.json

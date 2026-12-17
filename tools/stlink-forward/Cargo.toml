@@ -1,0 +1,21 @@
+[package]
+name = "stlink-forward"
+version = "0.1.0"
+description = "Makes the local ST-LINK server reachable from the network (e.g. for strtt-gui on Android)"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
+if-addrs = "0.16"
+
+# Linux (for development): winit needs a window system backend
+[target.'cfg(unix)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

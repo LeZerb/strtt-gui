@@ -55,8 +55,10 @@ Install `strtt-gui-android-arm64.apk` (allow installing apps from unknown source
 open an ST-LINK over USB, so it only connects **through an ST-LINK server on a PC** in the same network. The ST-LINK
 is plugged into that PC, and the app reaches it over the network:
 
-1. ST's ST-LINK server only listens on the PC itself (127.0.0.1), so forward its port 7184 on the PC to the network,
-   for example on Linux with `socat TCP-LISTEN:7184,bind=<PC address>,fork,reuseaddr TCP:127.0.0.1:7184`, or on
+1. ST's ST-LINK server only listens on the PC itself (127.0.0.1), so forward its port 7184 on the PC to the network.
+   On Windows the easiest way is `stlink-forward.exe` (in the Windows zip and as its own release file): pick the
+   network interface, keep both ports at 7184, click Start; it shows the bytes going up and down while it runs.
+   Alternatively on Linux with `socat TCP-LISTEN:7184,bind=<PC address>,fork,reuseaddr TCP:127.0.0.1:7184`, or on
    Windows (as administrator) with
    `netsh interface portproxy add v4tov4 listenaddress=<PC address> listenport=7184 connectaddress=127.0.0.1 connectport=7184`.
 2. In the app, open the "…" above the port and enter the PC's address.
@@ -114,7 +116,8 @@ sudo apt install mingw-w64
 ./scripts/build-windows.sh
 ```
 The script builds a static libusb for mingw once, then the exe
-(`src-tauri/target/x86_64-pc-windows-gnu/release/strtt-gui.exe` + `WebView2Loader.dll`).
+(`src-tauri/target/x86_64-pc-windows-gnu/release/strtt-gui.exe` + `WebView2Loader.dll`) and the forwarder
+`tools/stlink-forward/target/x86_64-pc-windows-gnu/release/stlink-forward.exe` (a single self-contained exe).
 
 Tested with Rust 1.97 and mingw-w64 GCC 13 (win32 threads, the Debian/Ubuntu default).
 
@@ -137,9 +140,9 @@ builds the APK and signs it (see the comment at the top of the script for using 
 runner, mingw-w64), Linux x86_64 and aarch64 (Ubuntu 22.04 runners, so the binaries also run on older
 distributions) and Android arm64. Without the optional secrets `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`, each run signs the APK with a new key, so an installed app
-must be uninstalled before a newer APK can be installed. Under *Actions*, each run offers `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + README + LICENSE)
+must be uninstalled before a newer APK can be installed. Under *Actions*, each run offers `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + `stlink-forward.exe` + README + LICENSE)
 and the Linux packages as artifacts. Pushing a tag like `v1.0.0` or `1.0.0` also creates a release with
-`strtt-gui-win-x64.zip`, per Linux architecture the AppImage, the .deb and the tarball, and the Android APK.
+`strtt-gui-win-x64.zip`, `stlink-forward-win-x64.exe`, per Linux architecture the AppImage, the .deb and the tarball, and the Android APK.
 The version shown at the bottom of the settings panel is the tag name for tag builds, otherwise
 `git describe` (or `dev`), followed by the short commit hash.
 The workflow expects this folder (with `src-tauri/`, `ui/`, `scripts/`) to be the repository root.
@@ -159,6 +162,7 @@ With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect ta
   `stlink.rs` – ST-LINK detection (Windows: cfgmgr32 + drive serial numbers, Linux: `/sys/bus/usb/devices`).
 - `ui/` – user interface (plain HTML/CSS/JS, no build step).
 - `packaging/linux/` – udev rule for ST-LINK access on Linux.
+- `tools/stlink-forward/` – small forwarder (egui) that makes the local ST-LINK server reachable from the network.
 
 ## License
 GPL-3.0, see [LICENSE](https://github.com/LeZerb/strtt-gui/blob/main/LICENSE). The vendored strtt core is

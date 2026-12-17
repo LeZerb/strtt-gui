@@ -17,3 +17,8 @@ rustup target add x86_64-pc-windows-gnu
 cd "$ROOT/src-tauri"
 LIBUSB_DIR="$PREFIX" cargo build --release --target x86_64-pc-windows-gnu
 echo "Done: $ROOT/src-tauri/target/x86_64-pc-windows-gnu/release/strtt-gui.exe (+ WebView2Loader.dll)"
+
+# stlink-forward.exe: makes the local ST-LINK server reachable from the network (for Android)
+cd "$ROOT/tools/stlink-forward"
+cargo build --release --target x86_64-pc-windows-gnu
+echo "Done: $ROOT/tools/stlink-forward/target/x86_64-pc-windows-gnu/release/stlink-forward.exe"

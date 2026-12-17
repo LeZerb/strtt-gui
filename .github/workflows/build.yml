@@ -1,5 +1,5 @@
-# Builds strtt-gui for Windows x64 (portable exe, cross-compiled with mingw-w64 like
-# scripts/build-windows.sh), Linux x86_64 + aarch64 (AppImage, .deb and plain binary, like
+# Builds strtt-gui for Windows x64 (portable exe plus the stlink-forward tool, cross-compiled
+# with mingw-w64 like scripts/build-windows.sh), Linux x86_64 + aarch64 (AppImage, .deb and plain binary, like
 # scripts/build-linux.sh) and Android arm64 (APK, network only, like scripts/build-android.sh)
 # and uploads everything as artifacts. A pushed tag also creates a
 # GitHub release with all packages attached (tags like "v1.0.0" or "1.0.0").
@@ -38,18 +38,22 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: |
+            src-tauri
+            tools/stlink-forward
           key: x86_64-pc-windows-gnu
 
-      - name: Build
+      - name: Build (strtt-gui.exe, stlink-forward.exe)
         run: bash scripts/build-windows.sh
 
       - name: Package
         run: |
           R=src-tauri/target/x86_64-pc-windows-gnu/release
           mkdir -p dist/strtt-gui release
-          cp "$R/strtt-gui.exe" "$R/WebView2Loader.dll" README.md LICENSE dist/strtt-gui/
+          F=tools/stlink-forward/target/x86_64-pc-windows-gnu/release/stlink-forward.exe
+          cp "$R/strtt-gui.exe" "$R/WebView2Loader.dll" "$F" README.md LICENSE dist/strtt-gui/
           (cd dist && zip -qr ../release/strtt-gui-win-x64.zip strtt-gui)
+          cp "$F" release/stlink-forward-win-x64.exe
 
       - uses: actions/upload-artifact@v7
         with:
