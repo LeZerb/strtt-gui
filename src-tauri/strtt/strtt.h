@@ -108,7 +108,7 @@ private:
     // warning: it is valid after findRtt()
     SEGGER_RTT_INFO _rtt_info = {0};
 
-    // chanels names
+    // channel names
     std::vector<std::string> _rtt_info_names;
 
     // timestamp

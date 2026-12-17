@@ -97,7 +97,7 @@ static void log_puts(enum log_levels level,
 {
     char *f;
 
-    /* strtt-gui: Meldungen an die GUI weiterreichen statt auf stderr */
+    /* strtt-gui: pass messages to the GUI instead of stderr */
     if (strtt_log_hook)
     {
         if (strlen(string) > 0)

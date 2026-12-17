@@ -48,7 +48,7 @@ StRtt::StRtt(uint32_t start, uint8_t apNum)
  */
 StRtt::~StRtt()
 {
-    if (this->_handle) // strtt-gui: nur schließen, wenn open() erfolgreich war
+    if (this->_handle) // strtt-gui: only close if open() succeeded
         stlink_usb_layout_api.close(this->_handle);
 }
 
@@ -364,7 +364,7 @@ int StRtt::readRtt()
     start = blocks.front().first;
     size = blocks.back().first + blocks.back().second - start;
 
-    // heppens during target debuging, after stopping/starting
+    // happens during target debugging, after stopping/starting
     if (size > SANE_SIZE_MAX)
     {
         LOG_ERROR("Read rtt memory size is insane: %d", size);
@@ -403,7 +403,7 @@ int StRtt::readRtt()
             int amount = this->readRttFromBuff(i, &buffer);
             if (amount)
             {
-                LOG_DEBUG("Chanel: %d readed: %d", (int)i, amount);
+                LOG_DEBUG("Channel %d: read %d bytes", (int)i, amount); /* strtt-gui: spelling */
                 this->_callback((int)i, &buffer);
             }
         }
@@ -419,7 +419,7 @@ int StRtt::readRtt()
  *
  *  Parameters
  *    BufferIndex  Index of Down-buffer to be used (e.g. 0 for "Terminal").
- *    buffer       std::vector<uint8_t> with size at least of size of chanel
+ *    buffer       std::vector<uint8_t> with size at least of size of channel
  *
  *  Return value
  *    Number of bytes that have been read.

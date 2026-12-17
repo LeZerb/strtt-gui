@@ -1,4 +1,4 @@
-//! Rust-Hülle um den eingebauten strtt-Kern (strtt/strtt_ffi.cpp).
+//! Rust wrapper around the built-in strtt core (strtt/strtt_ffi.cpp).
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::Mutex;
@@ -72,7 +72,7 @@ impl Rtt {
             _ => Ok(()),
         }
     }
-    /// Anzahl geschriebener Bytes (0, wenn der Puffer im Target voll ist)
+    /// Number of bytes written (0 if the buffer in the target is full)
     pub fn write(&mut self, channel: i32, data: &[u8]) -> Result<usize, i32> {
         match unsafe { strtt_write(self.0, channel, data.as_ptr(), data.len()) } {
             e if e < 0 => Err(e),
@@ -90,8 +90,8 @@ impl Drop for Rtt {
 // Messages of the core are passed to this sink (the worker forwards them to the GUI).
 type Sink = Box<dyn Fn(String) + Send>;
 static LOG_SINK: Mutex<Option<Sink>> = Mutex::new(None);
-// Während eines Verbindungsversuchs werden Meldungen gepuffert, damit sich wiederholende
-// Fehlversuche das Terminal nicht fluten.
+// Messages are buffered during a connection attempt so that repeated
+// failed attempts do not flood the output.
 static LOG_BUF: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 pub fn buffer_logs() {

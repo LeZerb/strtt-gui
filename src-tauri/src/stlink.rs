@@ -1,18 +1,18 @@
-//! Erkennung angeschlossener ST-LINK-Probes und Sammeln aller Informationen,
-//! die sich ohne Öffnen der Probe ermitteln lassen (strtt darf sie ja gerade benutzen).
+//! Detects connected ST-LINK probes and collects all information that can be read
+//! without opening the probe (the connection may be using it right now).
 
 use serde::Serialize;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct StLinkInfo {
-    /// Wert für `-serial` (leer, wenn die Probe keine gültige Seriennummer meldet)
+    /// Serial number (empty if the probe reports no valid serial number)
     pub serial: String,
-    /// Modellname laut USB-Produkt-ID
+    /// Model name from the USB product ID
     pub model: String,
-    /// Kurzer Zusatz für die Liste, z. B. Board-Name oder COM-Port
+    /// Short addition for the list, e.g. board name or COM port
     pub hint: String,
-    /// Alle gesammelten Angaben als (Bezeichnung, Wert)
+    /// All collected details as (label, value)
     pub details: Vec<(String, String)>,
 }
 
@@ -36,7 +36,7 @@ pub fn model_for_pid(pid: u16) -> Option<&'static str> {
     })
 }
 
-/// Liest Schlüssel/Wert-Zeilen aus DETAILS.TXT und den Board-Link aus MBED.HTM.
+/// Reads key/value lines from DETAILS.TXT and the board link from MBED.HTM.
 #[allow(dead_code)]
 pub fn read_drive_files(root: &std::path::Path, details: &mut Vec<(String, String)>) -> Option<String> {
     let mut board = None;
@@ -73,7 +73,7 @@ pub fn read_drive_files(root: &std::path::Path, details: &mut Vec<(String, Strin
 }
 
 // ---------------------------------------------------------------------------
-// Windows: Gerätebaum über cfgmgr32, Laufwerke über IOCTL_STORAGE_QUERY_PROPERTY
+// Windows: device tree via cfgmgr32, drives via IOCTL_STORAGE_QUERY_PROPERTY
 // ---------------------------------------------------------------------------
 #[cfg(windows)]
 pub fn list() -> Vec<StLinkInfo> {
@@ -136,7 +136,7 @@ mod win {
                 .collect::<Vec<_>>()
                 .join(", "),
             DEVPROP_TYPE_FILETIME if buf.len() >= 8 => {
-                // FILETIME -> Datum (nur Tag)
+                // FILETIME -> date (day only)
                 let ft = u64::from_le_bytes(buf[..8].try_into().ok()?);
                 let secs = (ft / 10_000_000) as i64 - 11_644_473_600;
                 let days = secs.div_euclid(86_400);
@@ -173,7 +173,7 @@ mod win {
                 let mut buf = vec![0u16; len as usize];
                 let r = CM_Get_Device_ID_ListW(f.as_ptr(), buf.as_mut_ptr(), len, flags);
                 if r == CR_BUFFER_SMALL {
-                    continue; // Liste hat sich zwischendurch geändert
+                    continue; // the list changed in the meantime
                 }
                 if r != CR_SUCCESS {
                     return vec![];
@@ -218,7 +218,7 @@ mod win {
         u16::from_str_radix(up.get(i..i + 4)?, 16).ok()
     }
 
-    /// Seriennummer -> Laufwerksbuchstabe für alle Wechseldatenträger
+    /// Serial number -> drive letter for all removable drives
     fn removable_drives() -> HashMap<String, String> {
         let mut map = HashMap::new();
         unsafe {
@@ -305,7 +305,7 @@ mod win {
         for id in device_ids("USB") {
             let up = id.to_ascii_uppercase();
             if up.contains("&MI_") {
-                continue; // Schnittstellen eines Composite-Geräts, die Probe selbst kommt separat
+                continue; // interfaces of a composite device; the probe itself is listed separately
             }
             let (Some(vid), Some(pid)) = (hex_after(&up, "VID_"), hex_after(&up, "PID_")) else { continue };
             if vid != ST_VID {
@@ -315,7 +315,7 @@ mod win {
             let Some(dev) = locate(&id) else { continue };
 
             let inst = id.rsplit('\\').next().unwrap_or("").to_string();
-            // Windows erzeugt eine Ersatz-ID mit '&', wenn das Gerät keine gültige Seriennummer meldet
+            // Windows creates a substitute ID containing '&' if the device reports no valid serial number
             let serial = if inst.contains('&') { String::new() } else { inst.clone() };
 
             let mut d: Vec<(String, String)> = vec![];
@@ -380,7 +380,7 @@ mod win {
 }
 
 // ---------------------------------------------------------------------------
-// Linux (nur für Entwicklung/Tests): /sys/bus/usb/devices
+// Linux (development and tests only): /sys/bus/usb/devices
 // ---------------------------------------------------------------------------
 #[cfg(not(windows))]
 pub fn list() -> Vec<StLinkInfo> {

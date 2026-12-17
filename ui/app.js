@@ -37,11 +37,11 @@ function fitDropdown(el, anchor) {
   }
   el.style.overflowY = "auto";
 }
-const MAX_ENTRIES = 20000;   // gespeicherte Einträge (für Umschalten Text/Hex)
-const MAX_DOM_LINES = 8000;  // sichtbare Zeilen im Terminal
+const MAX_ENTRIES = 20000;   // stored entries (for switching between text and hex)
+const MAX_DOM_LINES = 8000;  // visible lines in the output
 
 // ---------------------------------------------------------------------------
-// Einstellungen speichern / laden
+// Saving and loading settings
 // ---------------------------------------------------------------------------
 const fields = [...document.querySelectorAll("[data-key]")];
 
@@ -78,7 +78,7 @@ function saveSettings() {
 }
 
 // ---------------------------------------------------------------------------
-// Eingaben prüfen
+// Input validation
 // ---------------------------------------------------------------------------
 const NUM = /^(0x[0-9a-f]+|\d+)$/i;
 function parseNum(str) {
@@ -123,7 +123,7 @@ function updateForm() {
 let entries = [];
 let pending = [];
 let rafQueued = false;
-let r = null; // Render-Zustand
+let r = null; // render state
 
 function resetRenderState() {
   r = { open: null, lines: 0, hexN: hexPerRow() };
@@ -423,7 +423,7 @@ function rerender() {
 const sysLog = (level, text) => push({ kind: "log", ts: Date.now(), level, text });
 
 // ---------------------------------------------------------------------------
-// Verbindung
+// Connection
 // ---------------------------------------------------------------------------
 let connState = "disconnected";
 function setStatus(state, text) {
@@ -506,7 +506,7 @@ async function sendBytes(bytes) {
 }
 
 // ---------------------------------------------------------------------------
-// Senden: Text und Hex
+// Sending: text and hex
 // ---------------------------------------------------------------------------
 const EOL = { crlf: "\r\n", lf: "\n", cr: "\r", none: "" };
 const history = []; let histPos = 0;
@@ -547,11 +547,11 @@ function updateHexInfo() {
 async function sendHex() {
   const res = updateHexInfo();
   if (res.error || !res.bytes.length) return;
-  await sendBytes(res.bytes); // Eingabe bleibt stehen, damit man dieselbe Sequenz wiederholen kann
+  await sendBytes(res.bytes); // the input stays so the same sequence can be sent again
 }
 
 // ---------------------------------------------------------------------------
-// Events und UI-Verdrahtung
+// Events and UI wiring
 // ---------------------------------------------------------------------------
 listen("rtt-data", (ev) => push({ kind: "rx", ts: Date.now(), ch: ev.payload.ch, bytes: new Uint8Array(ev.payload.bytes) }));
 const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} kB` : `${(n / 1048576).toFixed(2)} MB`;
@@ -614,7 +614,7 @@ function refit() {
 new ResizeObserver(refit).observe(term);
 
 // ---------------------------------------------------------------------------
-// ST-LINK-Auswahl mit Infokarte
+// ST-LINK selection with info card
 // ---------------------------------------------------------------------------
 let probes = [];
 let ddValue = "auto";

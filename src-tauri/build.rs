@@ -6,14 +6,14 @@ fn main() {
     tauri_build::build()
 }
 
-/// Baut den strtt-Kern (OpenOCD-ST-LINK-Treiber + StRtt) und linkt libusb statisch.
+/// Builds the strtt core (OpenOCD ST-LINK driver + StRtt) and links libusb statically.
 fn build_strtt() {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     println!("cargo:rerun-if-changed=strtt");
     println!("cargo:rerun-if-env-changed=LIBUSB_DIR");
 
-    // libusb: LIBUSB_DIR (mit include/libusb-1.0 und lib/), sonst pkg-config
+    // libusb: LIBUSB_DIR (with include/libusb-1.0 and lib/), otherwise pkg-config
     let mut usb_include: Vec<PathBuf> = vec![];
     let mut usb_static = false;
     if let Ok(dir) = env::var("LIBUSB_DIR") {
@@ -22,9 +22,9 @@ fn build_strtt() {
         usb_include.push(dir.join("include").join("libusb-1.0"));
         println!("cargo:rustc-link-search=native={}", dir.join("lib").display());
     } else if target_os == "windows" {
-        panic!("Für Windows bitte LIBUSB_DIR auf eine statisch gebaute libusb setzen (siehe README).");
+        panic!("For Windows, set LIBUSB_DIR to a statically built libusb (see README).");
     } else {
-        let lib = pkg_config::Config::new().cargo_metadata(true).probe("libusb-1.0").expect("libusb-1.0 nicht gefunden");
+        let lib = pkg_config::Config::new().cargo_metadata(true).probe("libusb-1.0").expect("libusb-1.0 not found");
         usb_include.extend(lib.include_paths);
     }
 
@@ -50,7 +50,7 @@ fn build_strtt() {
         .file(src.join("strtt_ffi.cpp"));
     cpp.cargo_metadata(false).compile("strtt_core");
 
-    // Reihenfolge ist wichtig für statisches Linken: Kern -> Treiber -> libusb -> C++-Laufzeit
+    // Order matters for static linking: core -> driver -> libusb -> C++ runtime
     println!("cargo:rustc-link-search=native={}", env::var("OUT_DIR").unwrap());
     println!("cargo:rustc-link-lib=static=strtt_core");
     println!("cargo:rustc-link-lib=static=strtt_ocd");
@@ -58,10 +58,10 @@ fn build_strtt() {
         println!("cargo:rustc-link-lib=static=usb-1.0");
     }
     if target_os == "windows" && target_env == "gnu" {
-        // libstdc++ statisch, damit die Exe keine MinGW-DLLs braucht
+        // libstdc++ statically, so the exe needs no MinGW DLLs
         println!("cargo:rustc-link-lib=static=stdc++");
     } else if target_os == "windows" {
-        // MSVC: C++-Laufzeit kommt automatisch
+        // MSVC: the C++ runtime is linked automatically
     } else if target_os == "macos" {
         println!("cargo:rustc-link-lib=c++");
     } else {

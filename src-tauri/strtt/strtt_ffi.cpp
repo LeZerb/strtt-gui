@@ -1,4 +1,4 @@
-// C-Schnittstelle zwischen dem strtt-Kern (StRtt + OpenOCD-ST-LINK-Treiber) und der Rust-GUI.
+// C interface between the strtt core (StRtt + OpenOCD ST-LINK driver) and the Rust GUI.
 #include <vector>
 #include <exception>
 #include "strtt.h"
@@ -51,7 +51,7 @@ int strtt_read(void *h, strtt_data_cb cb, void *ctx)
     } catch (...) { return -1000; }
 }
 
-// Liefert die Anzahl geschriebener Bytes (0 = Puffer im Target voll) oder < 0 bei Fehler.
+// Returns the number of bytes written (0 = buffer in the target full) or < 0 on error.
 int strtt_write(void *h, int channel, const uint8_t *data, size_t len)
 {
     try {
