@@ -61,11 +61,20 @@ function validate() {
 }
 function applyFontSize() {
   const v = Math.min(40, Math.max(8, parseInt($("fontSize").value, 10) || 13));
-  $("term").style.setProperty("--term-fs", v + "px");
+  if (term.style.getPropertyValue("--term-fs") === v + "px") return;
+  term.style.setProperty("--term-fs", v + "px");
+  if (typeof refit === "function") refit();
+}
+// Line wrapping (text view only; hex rows are sized to fit and never wrap)
+function applyWrap() {
+  const hex = $("optHex").checked;
+  $("wrapLbl").hidden = hex;
+  term.classList.toggle("nowrap", hex || !$("optWrap").checked);
 }
 function updateForm() {
   validate();
   applyFontSize();
+  applyWrap();
   $("tcpPortRow").hidden = !$("tcp").checked;
   $("stats").hidden = !$("cycle").checked;
   $("lbByteRow").hidden = $("lbMode").value !== "custom";
@@ -81,7 +90,37 @@ let rafQueued = false;
 let r = null; // Render-Zustand
 
 function resetRenderState() {
-  r = { open: null, lines: 0 };
+  r = { open: null, lines: 0, hexN: hexPerRow() };
+}
+
+// Hex rows: as many bytes as fit into the output width, always an even number
+const TS_LEN = 15; // "[HH:MM:SS.mmm] "
+let chW = 0, chWFor = "";
+function charWidth() {
+  const fs = getComputedStyle(term).fontSize;
+  if (chW && chWFor === fs) return chW;
+  const m = Object.assign(document.createElement("span"), { textContent: "0".repeat(100) });
+  m.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
+  term.appendChild(m);
+  chW = m.getBoundingClientRect().width / 100 || 8;
+  chWFor = fs;
+  m.remove();
+  return chW;
+}
+function hexPerRow() {
+  const cs = getComputedStyle(term);
+  const avail = term.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  if (avail <= 0) return 16;
+  const chars = Math.floor(avail / charWidth()) - 1; // keep one character spare
+  const meta = ($("optTs").checked ? TS_LEN : 0) + 2 + ($("upCh").value === "all" ? 5 : 0);
+  // a row is meta + n*3-1 (hex) + 3 (separator) + n (ASCII) = meta + 4n + 2
+  let n = Math.floor((chars - meta - 2) / 4);
+  n -= n % 2;
+  return Math.max(2, n);
+}
+// Continuation lines start under the data, not under the timestamp
+function setHang(div, len) {
+  div.style.setProperty("--h", len + "ch");
 }
 resetRenderState();
 
@@ -95,7 +134,8 @@ const toHex = (bytes) => Array.from(bytes, hex2).join(" ");
 
 function newLine(ts, cls) {
   const div = document.createElement("div");
-  if (cls) div.className = cls;
+  div.className = "line" + (cls ? " " + cls : "");
+  setHang(div, $("optTs").checked ? TS_LEN : 0);
   if ($("optTs").checked) {
     const span = document.createElement("span");
     span.className = "ts";
@@ -133,9 +173,10 @@ function hexRow(ts, cls, prefix, part) {
   const txt = newLine(ts, cls);
   const div = txt.parentNode;
   if (prefix) div.insertBefore(document.createTextNode(prefix), txt);
+  setHang(div, ($("optTs").checked ? TS_LEN : 0) + prefix.length);
   const h = document.createElement("span");
   h.className = "hex";
-  h.textContent = toHex(part).padEnd(47, " ");
+  h.textContent = toHex(part).padEnd(r.hexN * 3 - 1, " ");
   const sep = document.createElement("span");
   sep.className = "sep";
   sep.textContent = " │ ";
@@ -199,11 +240,13 @@ function renderOpen(hex, lb) {
   const o = r.open;
   if (!o.el) {
     o.el = document.createElement("div");
+    o.el.className = "line";
     term.appendChild(o.el);
     r.lines++;
   }
   const div = o.el;
   div.textContent = "";
+  setHang(div, ($("optTs").checked ? TS_LEN : 0) + (hex ? 2 : 0) + o.prefix.length);
   if ($("optTs").checked) {
     const span = document.createElement("span");
     span.className = "ts";
@@ -226,10 +269,10 @@ function renderOpen(hex, lb) {
         h.appendChild(byteSpan(hex2(b), o.start + i));
         a.appendChild(byteSpan(b, o.start + i, false));
       });
-      const padLen = 47 - (o.bytes.length * 3 - 1);
+      const padLen = Math.max(r.hexN, lb.len) * 3 - 1 - (o.bytes.length * 3 - 1);
       if (padLen > 0) h.appendChild(document.createTextNode(" ".repeat(padLen)));
     } else {
-      h.textContent = toHex(o.bytes).padEnd(47, " ");
+      h.textContent = toHex(o.bytes).padEnd(r.hexN * 3 - 1, " ");
       appendAscii(a, o.bytes, false);
     }
     div.append(h, sep, a);
@@ -256,7 +299,7 @@ function renderEntry(e) {
       const pos = e.pos + i;
       // break before this byte?
       const brk = r.open && ((lb.mode === "fixed" && pos >= lb.first && (pos - lb.first) % lb.len === 0)
-        || (lb.mode !== "fixed" && hex && r.open.bytes.length >= 16)); // hex rows hold at most 16 bytes
+        || (lb.mode !== "fixed" && hex && r.open.bytes.length >= r.hexN)); // hex rows: as many bytes as fit
       if (brk) { if (dirty) renderOpen(hex, lb); dirty = false; closeOpen(); }
       if (!r.open) { r.open = { ch: e.ch, ts: e.ts, start: pos, bytes: [], el: null, prefix: sel === "all" ? `ch${e.ch}│ ` : "" }; }
       r.open.bytes.push(b);
@@ -272,7 +315,7 @@ function renderEntry(e) {
     closeOpen();
     // Same layout as received data, only the colour differs; non-printable bytes are shown as □
     if (hex) {
-      for (let i = 0; i < e.bytes.length; i += 16) hexRow(e.ts, "tx", "  ", e.bytes.subarray(i, i + 16));
+      for (let i = 0; i < e.bytes.length; i += r.hexN) hexRow(e.ts, "tx", "  ", e.bytes.subarray(i, i + r.hexN));
     } else {
       const hide = lineBreak().hide; // line break bytes are hidden like in received text
       appendAscii(newLine(e.ts, "tx").parentNode, e.bytes, true, hide);
@@ -312,6 +355,7 @@ function push(e) {
   if (!rafQueued) { rafQueued = true; requestAnimationFrame(flush); }
 }
 function rerender() {
+  applyWrap();
   term.textContent = "";
   resetRenderState();
   pending = [];
@@ -482,7 +526,7 @@ $("btnSendText").addEventListener("click", sendText);
 $("btnSendHex").addEventListener("click", sendHex);
 $("btnClear").addEventListener("click", () => { entries = []; rerender(); });
 $("btnCopy").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(term.innerText); sysLog("info", "Output copied to the clipboard."); }
+  try { await navigator.clipboard.writeText([...term.children].map((d) => d.innerText).join("\n")); sysLog("info", "Output copied to the clipboard."); }
   catch (err) { sysLog("error", "Copy failed: " + err); }
 });
 $("txText").addEventListener("keydown", (e) => {
@@ -503,6 +547,14 @@ for (const el of fields) {
   if (!el.id.startsWith("opt") && !el.id.startsWith("lb") && el.id !== "upCh" && el.id !== "eol") el.addEventListener("input", pushCfgSoon);
 }
 for (const id of ["optTs", "optHex", "optTx", "optLog", "upCh", "lbMode", "lbByte", "lbLen", "lbFirst"]) $(id).addEventListener("change", rerender);
+$("optWrap").addEventListener("change", applyWrap);
+// hex rows follow the output width (and font size)
+let fitTimer = null;
+function refit() {
+  clearTimeout(fitTimer);
+  fitTimer = setTimeout(() => { if ($("optHex").checked && hexPerRow() !== r.hexN) rerender(); }, 120);
+}
+new ResizeObserver(refit).observe(term);
 
 // ---------------------------------------------------------------------------
 // ST-LINK-Auswahl mit Infokarte

@@ -166,6 +166,7 @@
           <input id="fontSize" type="number" min="8" max="40" step="1" value="13" data-key="fontSize"
             data-tip="Font size of the output window. Pointing at a character for 2 seconds shows it twice as large."></label>
         <label class="check inline" data-tip="Prefix every line with the time it was received."><input type="checkbox" id="optTs" data-key="optTs" checked> Timestamps</label>
+        <label class="check inline" id="wrapLbl" data-tip="Wrap long lines at the window edge. Continuation lines start under the data, after the timestamp. Off: long lines stay on one line and the window scrolls sideways."><input type="checkbox" id="optWrap" data-key="optWrap" checked> Wrap lines</label>
         <label class="check inline" data-tip="Show received data as hex bytes with an ASCII column instead of text."><input type="checkbox" id="optHex" data-key="optHex"> Hex view</label>
         <label class="check inline" data-tip="Also show the data you sent, in the same layout as received data but in blue."><input type="checkbox" id="optTx" data-key="optTx" checked> Sent data</label>
         <label class="check inline" data-tip="Also show messages from the ST-LINK driver."><input type="checkbox" id="optLog" data-key="optLog" checked> Messages</label>

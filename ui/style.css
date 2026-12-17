@@ -167,3 +167,9 @@ body.collapsed .flyout { display: none; }
   font-family: "Cascadia Mono", Consolas, monospace; line-height: 1.2; white-space: pre; text-align: center;
 }
 .magnifier .tofu { opacity: 1; }
+
+/* Output lines: continuation lines are indented to where the data starts (--h = timestamp/prefix width) */
+.term .line { padding-left: var(--h, 0); text-indent: calc(-1 * var(--h, 0)); }
+.term .tofu { text-indent: 0; }
+.term.nowrap { white-space: pre; word-break: normal; }
+.term.nowrap .line { width: max-content; min-width: 100%; box-sizing: border-box; }
