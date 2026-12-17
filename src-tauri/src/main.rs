@@ -324,9 +324,34 @@ fn set_nickname(serial: String, nickname: String) -> Result<(), String> {
     } else {
         map.insert(serial, nick.to_string());
     }
-    let path = nick_path()?;
     let text = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("Could not save {}: {e}", path.display()))
+    write_beside_exe(NICK_FILE, &text)
+}
+
+const SETTINGS_FILE: &str = "strtt-gui-settings.json";
+
+/// Write a file next to the exe via a temporary file, so a crash never leaves half a file
+fn write_beside_exe(name: &str, text: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("no exe folder")?;
+    let path = dir.join(name);
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("Could not save {}: {e}", path.display()))
+}
+
+#[tauri::command]
+fn get_settings() -> Option<serde_json::Value> {
+    let exe = std::env::current_exe().ok()?;
+    let text = std::fs::read_to_string(exe.parent()?.join(SETTINGS_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+#[tauri::command]
+fn set_settings(settings: serde_json::Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    write_beside_exe(SETTINGS_FILE, &text)
 }
 
 #[tauri::command]
@@ -345,7 +370,7 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![connect, disconnect, send, update_config, list_stlinks, auto_pick, get_nicknames, set_nickname])
+        .invoke_handler(tauri::generate_handler![connect, disconnect, send, update_config, list_stlinks, auto_pick, get_nicknames, set_nickname, get_settings, set_settings])
         .on_window_event(|win, ev| {
             if let tauri::WindowEvent::Destroyed = ev {
                 use tauri::Manager;

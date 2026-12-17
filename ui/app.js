@@ -15,9 +15,14 @@ const MAX_DOM_LINES = 8000;  // sichtbare Zeilen im Terminal
 // ---------------------------------------------------------------------------
 const fields = [...document.querySelectorAll("[data-key]")];
 
-function loadSettings() {
-  let s = {};
-  try { s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch (_) {}
+// Settings live in strtt-gui-settings.json next to the exe (older versions used localStorage)
+async function loadSettings() {
+  let s = null;
+  try { s = await invoke("get_settings"); } catch (_) {}
+  if (!s || typeof s !== "object") {
+    s = {};
+    try { s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch (_) {}
+  }
   // settings version 2: shared connection (ST-LINK server) is the new default, applied once
   if ((s.ver || 1) < 2) { s.tcp = true; s.ver = 2; }
   for (const el of fields) {
@@ -28,10 +33,18 @@ function loadSettings() {
   if (s.collapsed) document.body.classList.add("collapsed");
   return s;
 }
+let settingsReady = false; // don't overwrite the file before it was read
+let saveTimer = null;
+let saveErrShown = false;
 function saveSettings() {
+  if (!settingsReady) return;
   const s = { ver: 2, collapsed: document.body.classList.contains("collapsed"), probe: ddValue };
   for (const el of fields) s[el.dataset.key] = el.type === "checkbox" ? el.checked : el.value;
-  localStorage.setItem(STORE_KEY, JSON.stringify(s));
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try { await invoke("set_settings", { settings: s }); saveErrShown = false; }
+    catch (err) { if (!saveErrShown) sysLog("error", "Saving the settings failed: " + err); saveErrShown = true; }
+  }, 300);
 }
 
 // ---------------------------------------------------------------------------
@@ -536,9 +549,7 @@ function setDd(value) {
   $("manualSerial").hidden = value !== "manual";
   if (value !== prevDd) pushCfgSoon();
   prevDd = value;
-  const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
-  s.probe = value;
-  localStorage.setItem(STORE_KEY, JSON.stringify(s));
+  saveSettings();
 }
 
 function renderDdList() {
@@ -644,14 +655,40 @@ function saveNickSoon(sn, value) {
     catch (err) { sysLog("error", "Saving the nickname failed: " + err); }
   }, 500);
 }
+$("manualSerial").addEventListener("blur", syncSelection);
 async function loadNicks() {
   try { nicks = (await invoke("get_nicknames")) || {}; }
   catch (err) { sysLog("error", "Loading nicknames failed: " + err); nicks = {}; }
 }
 
+// A chosen serial follows the probe: attached -> selected in the list,
+// gone -> kept as manual serial number, and back again when it reappears.
+function syncSelection() {
+  const has = (sn) => probes.find((p) => p.serial && p.serial.toUpperCase() === sn.toUpperCase());
+  if (ddValue === "manual") {
+    const sn = $("manualSerial").value.trim();
+    const hit = sn && document.activeElement?.id !== "manualSerial" && has(sn);
+    if (hit) setDd(hit.serial);
+  } else if (ddValue !== "auto" && !has(ddValue)) {
+    $("manualSerial").value = ddValue;
+    setDd("manual");
+  }
+}
+
+let probeBusy = false;
+let probeErr = "";
 async function refreshProbes() {
-  try { probes = await invoke("list_stlinks"); }
-  catch (err) { sysLog("error", "ST-LINK search failed: " + err); probes = []; }
+  if (probeBusy) return;
+  probeBusy = true;
+  try {
+    probes = await invoke("list_stlinks");
+    probeErr = "";
+    syncSelection();
+  } catch (err) {
+    // keep the last list and selection; report a failure only once
+    if (String(err) !== probeErr) sysLog("error", "ST-LINK search failed: " + err);
+    probeErr = String(err);
+  } finally { probeBusy = false; }
   $("ddLabel").textContent = ddLabel();
   if (!$("ddList").hidden) renderDdList();
   if (cardFor) {
@@ -661,16 +698,14 @@ async function refreshProbes() {
   }
 }
 
-let ddTimer = null;
 function openDd() {
   renderDdList();
   $("ddList").hidden = false;
   refreshProbes();
-  ddTimer = setInterval(refreshProbes, 2500);
+
 }
 function closeDd() {
   $("ddList").hidden = true;
-  clearInterval(ddTimer);
   hideCard(); // the info card only lives while the list is open
 }
 
@@ -793,11 +828,13 @@ document.addEventListener("keydown", hideTip, true);
 document.addEventListener("wheel", hideTip, { passive: true });
 
 (async function init() {
-  const s = loadSettings();
+  const s = await loadSettings();
   setDd(s.probe || "auto");
-  saveSettings();
   setStatus("disconnected", "Disconnected");
   updateForm();
   await loadNicks();
-  await refreshProbes();
+  await refreshProbes(); // also preselects the last ST-LINK or keeps it as manual serial
+  settingsReady = true;
+  saveSettings();
+  setInterval(refreshProbes, 2500); // follow probes being plugged in and out
 })();

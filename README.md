@@ -28,7 +28,10 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
   A repeating error is reported only once; the attempt counter is shown in the top bar.
 - **Diagnostics**: amount of ST-LINK driver messages (default: all), cycle time and byte counters.
 - Every control has a tooltip that appears after hovering it (or its label) for 2 seconds.
-- **Ctrl+B** or ☰ shows/hides the settings. All settings are saved.
+- **Ctrl+B** or ☰ shows/hides the settings. All settings are saved in `strtt-gui-settings.json` next to the exe
+  and restored on start. A chosen ST-LINK follows the probe: while it is attached it is selected in the list,
+  when it disappears its serial becomes the manual serial number, and it is selected again when it comes back
+  (the list is checked every 2.5 s).
 - Sending: text field (Enter, ↑/↓ history, selectable line ending) and hex field (`01 A0 FF`, `01A0FF`, `0x01,0xA0`).
   Sent data is shown like received data (same layout, blue). Non-printable bytes appear as a one-character box with
   their two hex digits inside (hover for the value).

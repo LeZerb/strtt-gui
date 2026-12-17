@@ -385,7 +385,12 @@ mod win {
 #[cfg(not(windows))]
 pub fn list() -> Vec<StLinkInfo> {
     if std::env::var_os("STRTT_GUI_DEMO").is_some() {
-        return demo();
+        let mut d = demo();
+        // demo: STRTT_GUI_DEMO_UNPLUG names a file; while it exists the last probe is "unplugged"
+        if std::env::var_os("STRTT_GUI_DEMO_UNPLUG").is_some_and(|f| std::path::Path::new(&f).exists()) {
+            d.pop();
+        }
+        return d;
     }
     let mut out = vec![];
     let Ok(rd) = std::fs::read_dir("/sys/bus/usb/devices") else { return out };
