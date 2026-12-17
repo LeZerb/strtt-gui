@@ -95,6 +95,36 @@
     </section>
 
     <section class="p">
+      <h4>Line break</h4>
+      <label for="lbMode">Start a new line</label>
+      <select id="lbMode" data-key="lbMode" data-tip="How received data is split into lines, in text and hex view. In text view the line break byte itself is not shown. With a fixed number of bytes, right-click a received byte to align the lines to it.">
+        <option value="lf">After LF (0x0A)</option>
+        <option value="cr">After CR (0x0D)</option>
+        <option value="nul">After NUL (0x00)</option>
+        <option value="custom">After a custom byte</option>
+        <option value="fixed">After a fixed number of bytes</option>
+        <option value="none">Never</option>
+      </select>
+      <div id="lbByteRow" hidden>
+        <label for="lbByte">Line break byte (hex)</label>
+        <input id="lbByte" class="mono" data-key="lbByte" value="0x0A" spellcheck="false"
+          data-tip="Byte value that ends a line, in hex, e.g. 0x7E or 7E.">
+      </div>
+      <div id="lbFixedRow" class="grid2" hidden>
+        <div>
+          <label for="lbLen">Bytes per line</label>
+          <input id="lbLen" type="number" min="1" data-key="lbLen" value="16"
+            data-tip="Number of received bytes shown per line.">
+        </div>
+        <div>
+          <label for="lbFirst">Bytes in first line</label>
+          <input id="lbFirst" type="number" min="0" data-key="lbFirst" value="0"
+            data-tip="Aligns the lines when the data does not start at the beginning of a record: the first line after connecting gets only this many bytes, so the next byte starts the second line. 0 = a full first line. Tip: right-click a received byte (hex or character) to make it the first byte of a line.">
+        </div>
+      </div>
+    </section>
+
+    <section class="p">
       <h4>Auto-reconnect</h4>
       <label class="check" data-tip="After a failed connect or a lost connection, try again automatically until it works or you click Disconnect."><input type="checkbox" id="autoReconnect" data-key="autoReconnect" checked> Reconnect automatically</label>
       <div class="grid2">

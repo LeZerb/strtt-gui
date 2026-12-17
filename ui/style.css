@@ -135,3 +135,6 @@ body.collapsed .flyout { display: none; }
 .term .sep { color: var(--border); font-weight: 700; }
 .term .asc { color: var(--text); }
 .term .tx .hex, .term .tx .asc { color: var(--tx); }
+.term .b { cursor: context-menu; border-radius: 2px; }
+.term .b:hover { background: color-mix(in srgb, var(--accent) 25%, transparent); outline: 1px solid var(--accent); }
+[hidden] { display: none !important; }

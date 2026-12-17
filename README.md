@@ -18,6 +18,9 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
   (e.g. 1 for STM32H7/H5), poll interval.
 - **RTT search**: RAM start address and search range in KB.
 - **Channels**: which up channel is shown (or all) and which down channel data is sent to.
+- **Line break** (received data, text and hex view): after LF, CR, NUL, a custom hex byte, after a fixed
+  number of bytes, or never. For fixed-length lines, “Bytes in first line” aligns the records; right-clicking
+  a received byte (hex or character) makes it the first byte of a line. Alignment counts from the start of each connection.
 - **Auto-reconnect**: delay between attempts, optional watchdog (reconnect if no data for N s).
   A repeating error is reported only once; the attempt counter is shown in the top bar.
 - **Diagnostics**: amount of ST-LINK driver messages (default: all), cycle time and byte counters.

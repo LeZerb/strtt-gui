@@ -42,12 +42,14 @@ function parseNum(str) {
 }
 function validate() {
   const ok = (id, re) => { const el = $(id); const bad = !re.test(el.value.trim()); el.classList.toggle("invalid", bad); return !bad; };
-  return [ok("ramstart", NUM), ok("ramsize", NUM), ok("ap", /^\d+$/), ok("interval", /^\d+$/), ok("tcpPort", /^\d+$/)].every(Boolean);
+  return [ok("ramstart", NUM), ok("ramsize", NUM), ok("ap", /^\d+$/), ok("interval", /^\d+$/), ok("tcpPort", /^\d+$/), ok("lbByte", /^(0x)?[0-9a-f]{1,2}$/i), ok("lbLen", /^[1-9]\d*$/), ok("lbFirst", /^\d+$/)].every(Boolean);
 }
 function updateForm() {
   validate();
   $("tcpPortRow").hidden = !$("tcp").checked;
   $("stats").hidden = !$("cycle").checked;
+  $("lbByteRow").hidden = $("lbMode").value !== "custom";
+  $("lbFixedRow").hidden = $("lbMode").value !== "fixed";
 }
 
 // ---------------------------------------------------------------------------
@@ -59,7 +61,7 @@ let rafQueued = false;
 let r = null; // Render-Zustand
 
 function resetRenderState() {
-  r = { decoders: {}, openLine: null, openCh: null, lines: 0 };
+  r = { open: null, lines: 0 };
 }
 resetRenderState();
 
@@ -121,42 +123,122 @@ function hexRow(ts, cls, prefix, part) {
   div.insertBefore(a, txt);
 }
 function closeOpen() {
-  r.openLine = null;
-  r.openCh = null;
+  r.open = null;
+}
+
+// Line break settings for received data
+function lineBreak() {
+  const mode = $("lbMode").value;
+  if (mode === "lf") return { mode: "byte", byte: 0x0a, hide: [0x0a, 0x0d] };
+  if (mode === "cr") return { mode: "byte", byte: 0x0d, hide: [0x0d, 0x0a] };
+  if (mode === "nul") return { mode: "byte", byte: 0x00, hide: [0x00] };
+  if (mode === "custom") {
+    const v = parseInt($("lbByte").value.replace(/^0x/i, ""), 16);
+    const byte = Number.isFinite(v) ? v & 0xff : 0x0a;
+    return { mode: "byte", byte, hide: [byte] };
+  }
+  if (mode === "fixed") {
+    const len = Math.max(1, parseInt($("lbLen").value, 10) || 16);
+    let first = parseInt($("lbFirst").value, 10) || 0;
+    first = first <= 0 ? len : Math.min(first, len);
+    return { mode: "fixed", len, first, hide: [] };
+  }
+  return { mode: "none", hide: [] };
+}
+
+function byteSpan(text, pos) {
+  const sp = document.createElement("span");
+  sp.className = "b";
+  sp.dataset.pos = pos;
+  sp.textContent = text;
+  return sp;
+}
+
+// Right click on a received byte (fixed-length line break only): make that byte start a line
+term.addEventListener("contextmenu", (ev) => {
+  const sp = ev.target.closest(".b[data-pos]");
+  if (!sp || $("lbMode").value !== "fixed") return;
+  ev.preventDefault();
+  const len = Math.max(1, parseInt($("lbLen").value, 10) || 16);
+  const pos = parseInt(sp.dataset.pos, 10);
+  const first = pos % len || len;
+  $("lbFirst").value = String(first);
+  saveSettings();
+  rerender();
+});
+
+// (Re)draw the line that is still being received
+function renderOpen(hex, lb) {
+  const o = r.open;
+  if (!o.el) {
+    o.el = document.createElement("div");
+    term.appendChild(o.el);
+    r.lines++;
+  }
+  const div = o.el;
+  div.textContent = "";
+  if ($("optTs").checked) {
+    const span = document.createElement("span");
+    span.className = "ts";
+    span.textContent = `[${fmtTs(o.ts)}] `;
+    div.appendChild(span);
+  }
+  if (hex) {
+    div.appendChild(document.createTextNode("  " + o.prefix)); // "  " aligns with "» " of sent rows
+    const h = document.createElement("span");
+    h.className = "hex";
+    const sep = document.createElement("span");
+    sep.className = "sep";
+    sep.textContent = " │ ";
+    const a = document.createElement("span");
+    a.className = "asc";
+    if (lb.mode === "fixed") {
+      // one span per byte, so a right click can align the lines to it
+      o.bytes.forEach((b, i) => {
+        if (i) h.appendChild(document.createTextNode(" "));
+        h.appendChild(byteSpan(hex2(b), o.start + i));
+        a.appendChild(byteSpan(asciiChar(b, false), o.start + i));
+      });
+      const padLen = 47 - (o.bytes.length * 3 - 1);
+      if (padLen > 0) h.appendChild(document.createTextNode(" ".repeat(padLen)));
+    } else {
+      h.textContent = toHex(o.bytes).padEnd(47, " ");
+      a.textContent = Array.from(o.bytes, (b) => asciiChar(b, false)).join("");
+    }
+    div.append(h, sep, a);
+  } else if (lb.mode === "fixed") {
+    div.appendChild(document.createTextNode(o.prefix));
+    o.bytes.forEach((b, i) => div.appendChild(byteSpan(asciiChar(b, true), o.start + i)));
+  } else {
+    let t = o.prefix;
+    for (const b of o.bytes) if (!lb.hide.includes(b)) t += asciiChar(b, true);
+    div.appendChild(document.createTextNode(t));
+  }
 }
 
 function renderEntry(e) {
   const hex = $("optHex").checked;
+  if (e.kind === "conn") { closeOpen(); return; }
   if (e.kind === "rx") {
     const sel = $("upCh").value;
     if (sel !== "all" && String(e.ch) !== sel) return;
-    const prefix = sel === "all" ? `ch${e.ch}│ ` : "";
-    if (r.openCh !== e.ch) closeOpen();
-    r.openCh = e.ch;
-    if (hex) {
-      closeOpen();
-      for (let i = 0; i < e.bytes.length; i += 16) hexRow(e.ts, "", "  " + prefix, e.bytes.subarray(i, i + 16)); // "  " aligns with "» " of sent rows
-      return;
+    if (r.open && r.open.ch !== e.ch) closeOpen();
+    const lb = lineBreak();
+    let dirty = false;
+    for (let i = 0; i < e.bytes.length; i++) {
+      const b = e.bytes[i];
+      const pos = e.pos + i;
+      // break before this byte?
+      const brk = r.open && ((lb.mode === "fixed" && pos >= lb.first && (pos - lb.first) % lb.len === 0)
+        || (lb.mode === "none" && hex && r.open.bytes.length >= 16));
+      if (brk) { if (dirty) renderOpen(hex, lb); dirty = false; closeOpen(); }
+      if (!r.open) { r.open = { ch: e.ch, ts: e.ts, start: pos, bytes: [], el: null, prefix: sel === "all" ? `ch${e.ch}│ ` : "" }; }
+      r.open.bytes.push(b);
+      dirty = true;
+      // break after this byte?
+      if (lb.mode === "byte" && b === lb.byte) { renderOpen(hex, lb); dirty = false; closeOpen(); }
     }
-    // ASCII only: printable 0x20..0x7E as is, \n ends the line, \r is dropped, \t kept, everything else □
-    let line = "";
-    const emit = (txt) => {
-      if (!txt) return;
-      if (!r.openLine) { r.openLine = newLine(e.ts, ""); r.openLine.appendData(prefix); }
-      r.openLine.appendData(txt);
-    };
-    for (const b of e.bytes) {
-      if (b === 0x0a) {
-        emit(line);
-        line = "";
-        if (!r.openLine) { r.openLine = newLine(e.ts, ""); r.openLine.appendData(prefix); } // empty line
-        closeOpen();
-        continue;
-      }
-      if (b === 0x0d) continue;
-      line += asciiChar(b, true);
-    }
-    emit(line);
+    if (dirty) renderOpen(hex, lb);
     return;
   }
   if (e.kind === "tx") {
@@ -192,7 +274,10 @@ function flush() {
   trimDom();
   if ($("optScroll").checked || atBottom) term.scrollTop = term.scrollHeight;
 }
+let rxPos = {}; // received byte count per channel since the connection was established
 function push(e) {
+  if (e.kind === "conn") rxPos = {};
+  if (e.kind === "rx") { e.pos = rxPos[e.ch] || 0; rxPos[e.ch] = e.pos + e.bytes.length; }
   entries.push(e);
   if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES);
   pending.push(e);
@@ -213,6 +298,7 @@ const sysLog = (level, text) => push({ kind: "log", ts: Date.now(), level, text 
 // ---------------------------------------------------------------------------
 let connState = "disconnected";
 function setStatus(state, text) {
+  if (state === "connected" && connState !== "connected") push({ kind: "conn", ts: Date.now() });
   if (state === "disconnected" && connState !== "disconnected") sysLog("info", "Disconnected.");
   connState = state;
   $("statusDot").className = "dot " + state;
@@ -386,9 +472,9 @@ $("txHex").addEventListener("keydown", (e) => {
 for (const el of fields) {
   el.addEventListener("input", () => { saveSettings(); updateForm(); });
   el.addEventListener("change", () => { saveSettings(); updateForm(); });
-  if (!el.id.startsWith("opt") && el.id !== "upCh" && el.id !== "eol") el.addEventListener("input", pushCfgSoon);
+  if (!el.id.startsWith("opt") && !el.id.startsWith("lb") && el.id !== "upCh" && el.id !== "eol") el.addEventListener("input", pushCfgSoon);
 }
-for (const id of ["optTs", "optHex", "optTx", "optLog", "upCh"]) $(id).addEventListener("change", rerender);
+for (const id of ["optTs", "optHex", "optTx", "optLog", "upCh", "lbMode", "lbByte", "lbLen", "lbFirst"]) $(id).addEventListener("change", rerender);
 
 // ---------------------------------------------------------------------------
 // ST-LINK-Auswahl mit Infokarte
