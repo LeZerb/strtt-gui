@@ -101,16 +101,16 @@ fn run_once(app: &AppHandle, cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<
     core::set_serial(&cfg.serial);
     let mut rtt = match core::Rtt::new(cfg.ram_start, cfg.ap) {
         Some(r) => r,
-        None => return (false, Some("strtt-Kern konnte nicht angelegt werden".into())),
+        None => return (false, Some("could not create the strtt core".into())),
     };
     if let Err(e) = rtt.open(cfg.tcp, cfg.tcp_port) {
-        return (false, Some(format!("ST-LINK konnte nicht geöffnet werden ({})", core::err_text(e))));
+        return (false, Some(format!("could not open the ST-LINK ({})", core::err_text(e))));
     }
     if stop.load(Ordering::SeqCst) {
         return (false, None);
     }
     if let Err(e) = rtt.find(cfg.ram_kb) {
-        return (false, Some(format!("RTT-Kontrollblock nicht gefunden ({})", core::err_text(e))));
+        return (false, Some(format!("RTT control block not found ({})", core::err_text(e))));
     }
 
     // Beim (Neu-)Verbinden nichts Altes hinterherschicken
@@ -119,8 +119,8 @@ fn run_once(app: &AppHandle, cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<
     for l in core::take_logs() {
         log(app, "strtt", l);
     }
-    status(app, "connected", 0, "Verbunden");
-    log(app, "info", "Verbunden.");
+    status(app, "connected", 0, "Connected");
+    log(app, "info", "Connected.");
 
     let mut last_data = Instant::now();
     let mut stats_at = Instant::now();
@@ -137,7 +137,7 @@ fn run_once(app: &AppHandle, cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<
             got += data.len();
             let _ = app.emit("rtt-data", DataEvent { ch, bytes: data.to_vec() });
         }) {
-            break Some(format!("Lesefehler ({})", core::err_text(e)));
+            break Some(format!("read error ({})", core::err_text(e)));
         }
         if got > 0 {
             last_data = Instant::now();
@@ -148,7 +148,7 @@ fn run_once(app: &AppHandle, cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<
         let pending: Vec<u8> = tx.lock().unwrap().iter().copied().collect();
         if !pending.is_empty() {
             match rtt.write(cfg.down_channel, &pending) {
-                Err(e) => break Some(format!("Schreibfehler ({})", core::err_text(e))),
+                Err(e) => break Some(format!("write error ({})", core::err_text(e))),
                 Ok(n) => {
                     let mut q = tx.lock().unwrap();
                     let n = n.min(q.len());
@@ -168,7 +168,7 @@ fn run_once(app: &AppHandle, cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<
         }
 
         if cfg.watchdog_s > 0 && last_data.elapsed() >= Duration::from_secs(cfg.watchdog_s) {
-            break Some(format!("seit {} s keine Daten vom Target (Watchdog)", cfg.watchdog_s));
+            break Some(format!("no data from the target for {} s (watchdog)", cfg.watchdog_s));
         }
         sleep_interruptible(stop, cfg.interval_ms);
     };
@@ -187,7 +187,7 @@ fn supervise(app: AppHandle, cfg: ConnectConfig, stop: Arc<AtomicBool>, tx: Arc<
             break;
         }
         attempt += 1;
-        status(&app, "connecting", attempt, format!("Verbinde (Versuch {attempt}) …"));
+        status(&app, "connecting", attempt, format!("Connecting (attempt {attempt}) …"));
         let (was_connected, reason) = run_once(&app, &cfg, &stop, &tx, &connected);
         if was_connected {
             attempt = 0;
@@ -197,7 +197,7 @@ fn supervise(app: AppHandle, cfg: ConnectConfig, stop: Arc<AtomicBool>, tx: Arc<
         let buffered = core::take_logs();
         match reason {
             Some(r) if !stopped && was_connected => {
-                log(&app, "error", format!("Verbindung verloren: {r}."));
+                log(&app, "error", format!("Connection lost: {r}."));
                 last_fail = None;
             }
             Some(r) if !stopped => {
@@ -206,9 +206,9 @@ fn supervise(app: AppHandle, cfg: ConnectConfig, stop: Arc<AtomicBool>, tx: Arc<
                     for l in buffered {
                         log(&app, "strtt", l);
                     }
-                    log(&app, "warn", format!("Verbindung fehlgeschlagen: {r}."));
+                    log(&app, "warn", format!("Connection failed: {r}."));
                     if cfg.auto_reconnect {
-                        log(&app, "info", "Versuche es weiter, bis es klappt oder Disconnect gedrückt wird …");
+                        log(&app, "info", "Retrying until it works or Disconnect is clicked …");
                     }
                     last_fail = Some(r);
                 }
@@ -218,10 +218,10 @@ fn supervise(app: AppHandle, cfg: ConnectConfig, stop: Arc<AtomicBool>, tx: Arc<
         if stopped || !cfg.auto_reconnect {
             break;
         }
-        status(&app, "waiting", attempt + 1, format!("Neuer Versuch in {} ms …", cfg.retry_ms));
+        status(&app, "waiting", attempt + 1, format!("Next attempt in {} ms …", cfg.retry_ms));
         sleep_interruptible(&stop, cfg.retry_ms);
     }
-    status(&app, "disconnected", 0, "Getrennt");
+    status(&app, "disconnected", 0, "Disconnected");
 }
 
 fn shutdown(state: &AppState) {
@@ -260,13 +260,13 @@ async fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 fn send(state: State<'_, AppState>, data: Vec<u8>) -> Result<(), String> {
     let guard = state.session.lock().unwrap();
-    let s = guard.as_ref().ok_or("Nicht verbunden.")?;
+    let s = guard.as_ref().ok_or("Not connected.")?;
     if !s.connected.load(Ordering::SeqCst) {
-        return Err("Nicht verbunden.".into());
+        return Err("Not connected.".into());
     }
     let mut q = s.tx.lock().unwrap();
     if q.len() + data.len() > 1 << 20 {
-        return Err("Sendepuffer voll (das Target liest den Down-Kanal nicht).".into());
+        return Err("Send buffer full (the target does not read the down channel).".into());
     }
     q.extend(data);
     Ok(())
@@ -288,5 +288,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("Fehler beim Starten der GUI");
+        .expect("failed to start the GUI");
 }

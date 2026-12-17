@@ -6,7 +6,7 @@ const listen = T.event.listen;
 
 const $ = (id) => document.getElementById(id);
 const term = $("term");
-const STORE_KEY = "strtt-gui-settings-v2";
+const STORE_KEY = "strtt-gui-settings-v3";
 const MAX_ENTRIES = 20000;   // gespeicherte Einträge (für Umschalten Text/Hex)
 const MAX_DOM_LINES = 8000;  // sichtbare Zeilen im Terminal
 
@@ -181,7 +181,7 @@ const sysLog = (level, text) => push({ kind: "log", ts: Date.now(), level, text 
 // ---------------------------------------------------------------------------
 let connState = "disconnected";
 function setStatus(state, text) {
-  if (state === "disconnected" && connState !== "disconnected") sysLog("info", "Getrennt.");
+  if (state === "disconnected" && connState !== "disconnected") sysLog("info", "Disconnected.");
   connState = state;
   $("statusDot").className = "dot " + state;
   $("statusText").textContent = text;
@@ -200,7 +200,7 @@ function selectedSerial() {
 
 async function connect() {
   updateForm();
-  if (!validate()) { sysLog("error", "Bitte die rot markierten Felder korrigieren."); return; }
+  if (!validate()) { sysLog("error", "Please fix the fields marked in red."); return; }
   const cfg = {
     serial: selectedSerial(),
     tcp: $("tcp").checked,
@@ -215,15 +215,15 @@ async function connect() {
     retryMs: Math.max(100, parseInt($("retryMs").value, 10) || 1000),
     watchdogS: Math.max(0, parseInt($("watchdogS").value, 10) || 0),
   };
-  const who = cfg.serial ? `ST-LINK ${cfg.serial}` : "ersten gefundenen ST-LINK";
-  sysLog("info", `Verbinde mit ${who}${cfg.tcp ? " über ST-LINK-Server" : ""} …`);
-  setStatus("connecting", "Verbinde …");
+  const who = cfg.serial ? `ST-LINK ${cfg.serial}` : "first ST-LINK found";
+  sysLog("info", `Connecting to ${who}${cfg.tcp ? " via ST-LINK server" : ""} …`);
+  setStatus("connecting", "Connecting …");
   try { await invoke("connect", { cfg }); }
-  catch (err) { sysLog("error", String(err)); setStatus("disconnected", "Getrennt"); }
+  catch (err) { sysLog("error", String(err)); setStatus("disconnected", "Disconnected"); }
 }
 async function disconnect() {
   $("btnDisconnect").disabled = true;
-  $("statusText").textContent = "Trenne …";
+  $("statusText").textContent = "Disconnecting …";
   try { await invoke("disconnect"); } catch (err) { sysLog("error", String(err)); }
 }
 
@@ -234,7 +234,7 @@ async function sendBytes(bytes) {
     await invoke("send", { data: Array.from(bytes) });
     return true;
   } catch (err) {
-    sysLog("error", "Senden fehlgeschlagen: " + err);
+    sysLog("error", "Send failed: " + err);
     return false;
   }
 }
@@ -263,9 +263,9 @@ function parseHex(str) {
   const tokens = s.split(/[\s,;:\-]+/).filter(Boolean);
   const out = [];
   for (const t of tokens) {
-    if (!/^[0-9a-f]+$/i.test(t)) return { error: `Ungültig: "${t}"` };
+    if (!/^[0-9a-f]+$/i.test(t)) return { error: `Invalid: "${t}"` };
     if (t.length <= 2) { out.push(parseInt(t, 16)); continue; }
-    if (t.length % 2) return { error: `Ungerade Länge: "${t}"` };
+    if (t.length % 2) return { error: `Odd length: "${t}"` };
     for (let i = 0; i < t.length; i += 2) out.push(parseInt(t.substr(i, 2), 16));
   }
   return { bytes: new Uint8Array(out) };
@@ -275,7 +275,7 @@ function updateHexInfo() {
   const info = $("hexInfo");
   $("txHex").classList.toggle("invalid", !!res.error);
   info.classList.toggle("bad", !!res.error);
-  info.textContent = res.error ? res.error : res.bytes.length ? `${res.bytes.length} Byte` : "";
+  info.textContent = res.error ? res.error : res.bytes.length ? `${res.bytes.length} byte${res.bytes.length === 1 ? "" : "s"}` : "";
   return res;
 }
 async function sendHex() {
@@ -291,14 +291,14 @@ listen("rtt-data", (ev) => push({ kind: "rx", ts: Date.now(), ch: ev.payload.ch,
 const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} kB` : `${(n / 1048576).toFixed(2)} MB`;
 listen("rtt-stats", (ev) => {
   const { cycleMs, rxBytes, txBytes } = ev.payload;
-  $("stats").textContent = `Zyklus ${cycleMs.toFixed(2)} ms · RX ${fmtBytes(rxBytes)} · TX ${fmtBytes(txBytes)}`;
+  $("stats").textContent = `Cycle ${cycleMs.toFixed(2)} ms · RX ${fmtBytes(rxBytes)} · TX ${fmtBytes(txBytes)}`;
 });
 listen("rtt-log", (ev) => push({ kind: "log", ts: Date.now(), level: ev.payload.level, text: ev.payload.text }));
 listen("rtt-status", (ev) => {
   const { state, attempt, message } = ev.payload;
   let text = message;
-  if (state === "connecting") text = `Verbinde … (Versuch ${attempt})`;
-  if (state === "waiting") text = `Getrennt, neuer Versuch ${attempt} in ${$("retryMs").value} ms`;
+  if (state === "connecting") text = `Connecting … (attempt ${attempt})`;
+  if (state === "waiting") text = `Disconnected, attempt ${attempt} in ${$("retryMs").value} ms`;
   setStatus(state, text);
 });
 
@@ -317,8 +317,8 @@ $("btnSendText").addEventListener("click", sendText);
 $("btnSendHex").addEventListener("click", sendHex);
 $("btnClear").addEventListener("click", () => { entries = []; rerender(); });
 $("btnCopy").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(term.innerText); sysLog("info", "Ausgabe in die Zwischenablage kopiert."); }
-  catch (err) { sysLog("error", "Kopieren fehlgeschlagen: " + err); }
+  try { await navigator.clipboard.writeText(term.innerText); sysLog("info", "Output copied to the clipboard."); }
+  catch (err) { sysLog("error", "Copy failed: " + err); }
 });
 $("txText").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); if (connState === "connected") sendText(); }
@@ -347,13 +347,13 @@ let cardFor = null;
 
 const short = (sn) => (sn.length > 14 ? sn.slice(0, 6) + "…" + sn.slice(-6) : sn);
 function probeLabel(p) {
-  return `${p.model} · ${p.serial ? short(p.serial) : "ohne Seriennr."}`;
+  return `${p.model} · ${p.serial ? short(p.serial) : "no serial"}`;
 }
 function ddLabel() {
-  if (ddValue === "auto") return "Automatisch (erster gefundener)";
-  if (ddValue === "manual") return "Seriennummer manuell";
+  if (ddValue === "auto") return "Automatic (first found)";
+  if (ddValue === "manual") return "Manual serial number";
   const p = probes.find((x) => x.serial === ddValue);
-  return p ? probeLabel(p) + (p.hint ? ` · ${p.hint}` : "") : `${short(ddValue)} (nicht angeschlossen)`;
+  return p ? probeLabel(p) + (p.hint ? ` · ${p.hint}` : "") : `${short(ddValue)} (not connected)`;
 }
 function setDd(value) {
   ddValue = value;
@@ -371,13 +371,16 @@ function renderDdList() {
     const it = document.createElement("div");
     it.className = "dd-item " + cls + (value === ddValue ? " sel" : "");
     it.textContent = title;
+    it.dataset.tip = value === "auto" ? "Use the first ST-LINK that is found when connecting."
+      : value === "manual" ? "Type the serial number yourself, e.g. for a probe that is not plugged in yet."
+      : "Use this ST-LINK. Its details are shown in the card on the right.";
     if (sub) { const s = document.createElement("span"); s.className = "sub"; s.textContent = sub; it.appendChild(s); }
     it.addEventListener("click", () => { setDd(value); closeDd(); if (value === "manual") $("manualSerial").focus(); });
     const p = probes.find((x) => x.serial === value && value);
     it.addEventListener("mouseenter", () => { if (p) showCard(p, it); });
     list.appendChild(it);
   };
-  add("auto", "Automatisch (erster gefundener)", "", "muted");
+  add("auto", "Automatic (first found)", "", "muted");
   if (probes.length) list.appendChild(Object.assign(document.createElement("div"), { className: "dd-sep" }));
   for (const p of probes) {
     if (!p.serial) continue;
@@ -387,7 +390,7 @@ function renderDdList() {
   if (noSerial) {
     const it = document.createElement("div");
     it.className = "dd-item muted";
-    it.textContent = `${noSerial} ST-LINK ohne gültige Seriennummer (nur „Automatisch“)`;
+    it.textContent = `${noSerial} ST-LINK without a valid serial number (only usable with “Automatic”)`;
     const p = probes.find((x) => !x.serial);
     it.addEventListener("mouseenter", () => showCard(p, it));
     list.appendChild(it);
@@ -395,19 +398,19 @@ function renderDdList() {
   if (!probes.length) {
     const it = document.createElement("div");
     it.className = "dd-item muted";
-    it.textContent = "Kein ST-LINK gefunden";
+    it.textContent = "No ST-LINK found";
     list.appendChild(it);
   }
   if (ddValue !== "auto" && ddValue !== "manual" && !probes.some((p) => p.serial === ddValue)) {
-    add(ddValue, `${short(ddValue)} (nicht angeschlossen)`, ddValue, "muted");
+    add(ddValue, `${short(ddValue)} (not connected)`, ddValue, "muted");
   }
   list.appendChild(Object.assign(document.createElement("div"), { className: "dd-sep" }));
-  add("manual", "Seriennummer manuell eingeben …", "", "muted");
+  add("manual", "Enter serial number manually …", "", "muted");
 }
 
 async function refreshProbes() {
   try { probes = await invoke("list_stlinks"); }
-  catch (err) { sysLog("error", "ST-LINK-Suche fehlgeschlagen: " + err); probes = []; }
+  catch (err) { sysLog("error", "ST-LINK search failed: " + err); probes = []; }
   $("ddLabel").textContent = ddLabel();
   if (!$("ddList").hidden) renderDdList();
   if (cardFor) {
@@ -432,7 +435,7 @@ function fillCard(p) {
   cardFor = p;
   const f = $("flyout");
   f.textContent = "";
-  const x = Object.assign(document.createElement("button"), { className: "fx", textContent: "×", title: "Schließen" });
+  const x = Object.assign(document.createElement("button"), { className: "fx", textContent: "×", title: "Close" });
   x.addEventListener("click", hideCard);
   const h = Object.assign(document.createElement("h5"), { textContent: p.model });
   const sub = Object.assign(document.createElement("div"), { className: "hint", textContent: p.hint || "" });
@@ -445,9 +448,9 @@ function fillCard(p) {
   f.append(x, h, sub, t);
   if (p.serial) {
     const row = Object.assign(document.createElement("div"), { className: "row use" });
-    const use = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Diesen ST-LINK verwenden" });
+    const use = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Use this ST-LINK" });
     use.addEventListener("click", () => { setDd(p.serial); closeDd(); });
-    const copy = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Infos kopieren" });
+    const copy = Object.assign(document.createElement("button"), { className: "btn small", textContent: "Copy info" });
     copy.addEventListener("click", () => navigator.clipboard.writeText(p.details.map(([k, v]) => `${k}: ${v}`).join("\n")));
     row.append(use, copy);
     f.appendChild(row);
@@ -476,15 +479,62 @@ $("ddBtn").addEventListener("mouseenter", () => {
 $("btnRefresh").addEventListener("click", refreshProbes);
 document.addEventListener("mousedown", (e) => {
   if (!$("dd").contains(e.target) && !$("ddList").hidden) closeDd();
+  hideTip();
   if (!$("flyout").hidden && !$("flyout").contains(e.target) && !$("dd").contains(e.target)) hideCard();
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeDd(); hideCard(); } });
 window.addEventListener("resize", hideCard);
 
+// ---------------------------------------------------------------------------
+// Tooltips: appear after 2 s hovering a control or its label
+// ---------------------------------------------------------------------------
+const TIP_DELAY = 2000;
+let tipTimer = null, tipEl = null, tipX = 0, tipY = 0;
+
+function tipFor(target) {
+  const el = target.closest("[data-tip], label");
+  if (!el) return null;
+  if (el.dataset.tip) return { el, text: el.dataset.tip };
+  // label without its own tip: use the tip of the control it belongs to
+  const ctl = (el.htmlFor && document.getElementById(el.htmlFor)) || el.querySelector("[data-tip]");
+  return ctl && ctl.dataset.tip ? { el, text: ctl.dataset.tip } : null;
+}
+function hideTip() {
+  clearTimeout(tipTimer);
+  tipTimer = null;
+  tipEl = null;
+  $("tooltip").hidden = true;
+}
+function placeTip() {
+  const t = $("tooltip");
+  const x = Math.min(tipX + 12, window.innerWidth - t.offsetWidth - 8);
+  let y = tipY + 18;
+  if (y + t.offsetHeight > window.innerHeight - 8) y = tipY - t.offsetHeight - 10;
+  t.style.left = `${Math.max(8, x)}px`;
+  t.style.top = `${Math.max(8, y)}px`;
+}
+document.addEventListener("mouseover", (e) => {
+  const hit = tipFor(e.target);
+  if (!hit) { if (tipEl) hideTip(); return; }
+  if (hit.el === tipEl) return;
+  hideTip();
+  tipEl = hit.el;
+  tipTimer = setTimeout(() => {
+    const t = $("tooltip");
+    t.textContent = hit.text;
+    t.hidden = false;
+    placeTip();
+  }, TIP_DELAY);
+});
+document.addEventListener("mousemove", (e) => { tipX = e.clientX; tipY = e.clientY; });
+document.addEventListener("mouseleave", hideTip);
+document.addEventListener("keydown", hideTip, true);
+document.addEventListener("wheel", hideTip, { passive: true });
+
 (async function init() {
   const s = loadSettings();
   setDd(s.probe || "auto");
-  setStatus("disconnected", "Getrennt");
+  setStatus("disconnected", "Disconnected");
   updateForm();
   await refreshProbes();
 })();

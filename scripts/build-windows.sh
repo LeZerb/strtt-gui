@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Baut strtt-gui.exe für Windows x64 unter Linux (Debian/Ubuntu) mit mingw-w64.
+# Builds strtt-gui.exe for Windows x64 on Linux (Debian/Ubuntu) with mingw-w64.
 set -euo pipefail
 LIBUSB_VER=1.0.29
 PREFIX="${LIBUSB_DIR:-$HOME/.cache/strtt-gui/libusb-mingw}"
@@ -16,4 +16,4 @@ fi
 rustup target add x86_64-pc-windows-gnu
 cd "$ROOT/src-tauri"
 LIBUSB_DIR="$PREFIX" cargo build --release --target x86_64-pc-windows-gnu
-echo "Fertig: $ROOT/src-tauri/target/x86_64-pc-windows-gnu/release/strtt-gui.exe (+ WebView2Loader.dll)"
+echo "Done: $ROOT/src-tauri/target/x86_64-pc-windows-gnu/release/strtt-gui.exe (+ WebView2Loader.dll)"

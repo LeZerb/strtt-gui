@@ -1,50 +1,51 @@
 # strtt GUI
 
-RTT-Terminal für STM32 über ST-LINK mit Auto-Reconnect. Der strtt-Kern
-([phryniszak/strtt](https://github.com/phryniszak/strtt): ST-LINK-Treiber aus OpenOCD + RTT-Logik)
-und libusb sind direkt in die Exe eingebaut, eine separate `strtt.exe` ist nicht nötig.
+RTT terminal for STM32 via ST-LINK with auto-reconnect. The strtt core
+([phryniszak/strtt](https://github.com/phryniszak/strtt): ST-LINK driver from OpenOCD + RTT logic)
+and libusb are built into the exe, no separate `strtt.exe` is needed.
 
-## Benutzung (Windows x64)
+## Usage (Windows x64)
 
-`strtt-gui.exe` und `WebView2Loader.dll` in denselben Ordner legen und starten. Eine Installation ist nicht nötig.
-Voraussetzung ist die WebView2-Runtime (bei Windows 10/11 vorhanden) und der ST-LINK-USB-Treiber von ST.
+Put `strtt-gui.exe` and `WebView2Loader.dll` into the same folder and start the exe. No installation needed.
+Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB driver.
 
-- **ST-LINK**: Auswahlliste aller angeschlossenen Probes. Beim Überfahren eines Eintrags erscheint rechts
-  daneben eine Infokarte mit allem, was sich ohne Öffnen der Probe ermitteln lässt: Modell, Seriennummer,
-  VID:PID, USB-Revision, Treiber und Version, USB-Anschluss, virtueller COM-Port, Laufwerk mit Name,
-  Firmware-Version und Build (aus DETAILS.TXT), Board (aus MBED.HTM) und die USB-Schnittstellen.
-  Die Karte bleibt offen, bis ein anderer ST-LINK überfahren wird (oder ×, Esc, Klick daneben).
-  „Automatisch“ nimmt die erste gefundene Probe, die Seriennummer lässt sich auch manuell eingeben.
-- **Verbindung**: optional über den ST-LINK-Server (gemeinsame Nutzung mit der IDE, Port 7184), Access Port
-  (z. B. 1 für STM32H7/H5), Abfrageintervall.
-- **RTT-Suche**: RAM-Startadresse und Suchbereich in KB.
-- **Kanäle**: welcher Up-Kanal angezeigt wird (oder alle) und auf welchen Down-Kanal gesendet wird.
-- **Auto-Reconnect**: Wartezeit zwischen den Versuchen, optionaler Watchdog (neu verbinden, wenn N s keine Daten kamen).
-  Gleiche Fehlermeldungen werden nur einmal angezeigt, der Versuchszähler steht oben in der Statusleiste.
-- **Diagnose**: Umfang der Meldungen des ST-LINK-Treibers, Zykluszeit und Datenmengen in der Statusleiste.
-- **Strg+B** oder ☰ blendet die Einstellungen aus und ein. Alle Einstellungen werden gespeichert.
-- Senden: Textfeld (Enter, ↑/↓ Verlauf, wählbares Zeilenende) und Hex-Feld (`01 A0 FF`, `01A0FF`, `0x01,0xA0`).
-  Alle Bytes 0x00–0xFF sind möglich.
+- **ST-LINK**: drop-down of all connected probes. Hovering an entry opens an info card to the right with
+  everything that can be read without opening the probe: model, serial number, VID:PID, USB revision,
+  driver and version, USB location, virtual COM port, drive and volume label, firmware version and build
+  (from DETAILS.TXT), board (from MBED.HTM) and USB interfaces. The card stays open until another probe is
+  hovered (or ×, Esc, click elsewhere). “Automatic” uses the first probe found; the serial can also be typed in.
+- **Connection**: optionally via the ST-LINK server (shared with the IDE, port 7184), access port
+  (e.g. 1 for STM32H7/H5), poll interval.
+- **RTT search**: RAM start address and search range in KB.
+- **Channels**: which up channel is shown (or all) and which down channel data is sent to.
+- **Auto-reconnect**: delay between attempts, optional watchdog (reconnect if no data for N s).
+  A repeating error is reported only once; the attempt counter is shown in the top bar.
+- **Diagnostics**: amount of ST-LINK driver messages (default: all), cycle time and byte counters.
+- Every control has a tooltip that appears after hovering it (or its label) for 2 seconds.
+- **Ctrl+B** or ☰ shows/hides the settings. All settings are saved.
+- Sending: text field (Enter, ↑/↓ history, selectable line ending) and hex field (`01 A0 FF`, `01A0FF`, `0x01,0xA0`).
+  All bytes 0x00–0xFF can be sent.
 
-## Bauen
+## Building
 
-Windows-Exe unter Linux (Debian/Ubuntu, benötigt `mingw-w64`, `curl`, `make`, Rust):
+Windows exe on Linux (Debian/Ubuntu, needs `mingw-w64`, `curl`, `make`, Rust):
 ```
 sudo apt install mingw-w64
 ./scripts/build-windows.sh
 ```
-Das Skript baut libusb einmalig statisch für mingw und danach die Exe.
+The script builds a static libusb for mingw once, then the exe
+(`src-tauri/target/x86_64-pc-windows-gnu/release/strtt-gui.exe` + `WebView2Loader.dll`).
 
-Linux (für Entwicklung): `sudo apt install libwebkit2gtk-4.1-dev libusb-1.0-0-dev`, dann `cd src-tauri && cargo run`.
-Mit `STRTT_GUI_DEMO=1` zeigt die ST-LINK-Liste zwei Beispiel-Probes.
+Linux (for development): `sudo apt install libwebkit2gtk-4.1-dev libusb-1.0-0-dev`, then `cd src-tauri && cargo run`.
+With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes.
 
-## Aufbau
-- `src-tauri/strtt/` – strtt-Kern (Upstream-Commit in `UPSTREAM.txt`), kleine Anpassungen sind mit `strtt-gui:` markiert:
-  Log-Callback statt stderr, leere Seriennummer erlaubt, Destruktor schließt nur geöffnete Probes.
-  `strtt_ffi.cpp` ist die C-Schnittstelle für Rust.
-- `src-tauri/src/core.rs` – Rust-Hülle um den Kern, `main.rs` – Verbindungs-/Reconnect-Schleife,
-  `stlink.rs` – ST-LINK-Erkennung (Windows: cfgmgr32 + Laufwerks-Seriennummern).
-- `ui/` – Oberfläche (HTML/CSS/JS ohne Build-Schritt).
+## Layout
+- `src-tauri/strtt/` – strtt core (upstream commit in `UPSTREAM.txt`); small changes are marked `strtt-gui:`
+  (log callback instead of stderr, empty serial allowed, destructor only closes opened probes).
+  `strtt_ffi.cpp` is the C interface for Rust.
+- `src-tauri/src/core.rs` – Rust wrapper around the core, `main.rs` – connect/reconnect loop,
+  `stlink.rs` – ST-LINK detection (Windows: cfgmgr32 + drive serial numbers).
+- `ui/` – user interface (plain HTML/CSS/JS, no build step).
 
-## Lizenz
-Der strtt-Kern steht unter der GPL-3.0 (siehe [LICENSE](https://github.com/LeZerb/strtt-gui/blob/main/LICENSE)), damit gilt sie auch für die gebaute Exe.
+## License
+The strtt core is GPL-3.0 (see [LICENSE](https://github.com/LeZerb/strtt-gui/blob/main/LICENSE)), so the built exe is GPL-3.0 as well.

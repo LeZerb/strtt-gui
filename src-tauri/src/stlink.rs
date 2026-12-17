@@ -24,13 +24,13 @@ pub fn model_for_pid(pid: u16) -> Option<&'static str> {
         0x3748 => "ST-LINK/V2",
         0x374A => "ST-LINK/V2-1",
         0x374B => "ST-LINK/V2-1",
-        0x3752 => "ST-LINK/V2-1 (ohne Massenspeicher)",
-        0x374D => "ST-LINK/V3 (Bootloader)",
+        0x3752 => "ST-LINK/V2-1 (no mass storage)",
+        0x374D => "STLINK-V3 (bootloader)",
         0x374E => "STLINK-V3E",
         0x374F => "STLINK-V3SET / V3MINI",
         0x3753 => "STLINK-V3 (2 VCP)",
-        0x3754 => "STLINK-V3E (ohne Massenspeicher)",
-        0x3755 => "STLINK-V3PWR (Bootloader)",
+        0x3754 => "STLINK-V3E (no mass storage)",
+        0x3755 => "STLINK-V3PWR (bootloader)",
         0x3757 => "STLINK-V3PWR",
         _ => return None,
     })
@@ -47,7 +47,7 @@ pub fn read_drive_files(root: &std::path::Path, details: &mut Vec<(String, Strin
                 if !k.is_empty() && !v.is_empty() {
                     let key = match k {
                         "Version" => "Firmware".to_string(),
-                        "Build" => "Firmware-Build".to_string(),
+                        "Build" => "Firmware build".to_string(),
                         _ => format!("DETAILS.TXT: {k}"),
                     };
                     details.push((key, v.to_string()));
@@ -65,7 +65,7 @@ pub fn read_drive_files(root: &std::path::Path, details: &mut Vec<(String, Strin
                 if !seg.is_empty() && !seg.contains('?') {
                     board = Some(seg.to_uppercase());
                 }
-                details.push(("Board-Link (MBED.HTM)".into(), url));
+                details.push(("Board link (MBED.HTM)".into(), url));
             }
         }
     }
@@ -319,9 +319,9 @@ mod win {
             let serial = if inst.contains('&') { String::new() } else { inst.clone() };
 
             let mut d: Vec<(String, String)> = vec![];
-            d.push(("Modell".into(), model.into()));
-            d.push(("Seriennummer".into(),
-                    if serial.is_empty() { format!("keine gültige (Windows-ID {inst})") } else { serial.clone() }));
+            d.push(("Model".into(), model.into()));
+            d.push(("Serial number".into(),
+                    if serial.is_empty() { format!("none valid (Windows ID {inst})") } else { serial.clone() }));
             d.push(("USB VID:PID".into(), format!("{vid:04X}:{pid:04X}")));
             if let Some(rev) = hex_after(&up, "REV_").or_else(|| {
                 prop_str(dev, &DEVPKEY_Device_HardwareIds).and_then(|h| hex_after(&h.to_ascii_uppercase(), "REV_"))
@@ -329,15 +329,15 @@ mod win {
                 d.push(("USB bcdDevice".into(), format!("{:X}.{:02X}", rev >> 8, rev & 0xFF)));
             }
             for (label, key) in [
-                ("Produktname (USB)", &DEVPKEY_Device_BusReportedDeviceDesc),
-                ("Gerätename", &DEVPKEY_Device_FriendlyName),
-                ("Beschreibung", &DEVPKEY_Device_DeviceDesc),
-                ("Hersteller", &DEVPKEY_Device_Manufacturer),
-                ("Treiber-Dienst", &DEVPKEY_Device_Service),
-                ("Treiberversion", &DEVPKEY_Device_DriverVersion),
-                ("Treiberdatum", &DEVPKEY_Device_DriverDate),
-                ("USB-Anschluss", &DEVPKEY_Device_LocationInfo),
-                ("Anschlusspfad", &DEVPKEY_Device_LocationPaths),
+                ("Product name (USB)", &DEVPKEY_Device_BusReportedDeviceDesc),
+                ("Device name", &DEVPKEY_Device_FriendlyName),
+                ("Description", &DEVPKEY_Device_DeviceDesc),
+                ("Manufacturer", &DEVPKEY_Device_Manufacturer),
+                ("Driver service", &DEVPKEY_Device_Service),
+                ("Driver version", &DEVPKEY_Device_DriverVersion),
+                ("Driver date", &DEVPKEY_Device_DriverDate),
+                ("USB location", &DEVPKEY_Device_LocationInfo),
+                ("Location path", &DEVPKEY_Device_LocationPaths),
             ] {
                 if let Some(v) = prop_str(dev, key) {
                     if !d.iter().any(|(_, x)| *x == v) {
@@ -350,14 +350,14 @@ mod win {
             let mut coms = vec![];
             collect_interfaces(dev, 0, &mut ifaces, &mut coms);
             if !coms.is_empty() {
-                d.push(("Virtueller COM-Port".into(), coms.join(", ")));
+                d.push(("Virtual COM port".into(), coms.join(", ")));
             }
 
             let mut board = None;
             if let Some(drive) = (!serial.is_empty()).then(|| drives.get(&serial.to_ascii_uppercase())).flatten() {
-                d.push(("Laufwerk".into(), drive.clone()));
+                d.push(("Drive".into(), drive.clone()));
                 if let Some(l) = volume_label(drive) {
-                    d.push(("Laufwerksname".into(), l));
+                    d.push(("Volume label".into(), l));
                 }
                 board = read_drive_files(std::path::Path::new(&format!("{drive}\\")), &mut d);
                 if let Some(b) = &board {
@@ -365,9 +365,9 @@ mod win {
                 }
             }
             if !ifaces.is_empty() {
-                d.push(("USB-Schnittstellen".into(), ifaces.join("\n")));
+                d.push(("USB interfaces".into(), ifaces.join("\n")));
             }
-            d.push(("Geräteinstanz".into(), id.clone()));
+            d.push(("Device instance".into(), id.clone()));
 
             let mut hint = vec![];
             if let Some(b) = board { hint.push(b) }
@@ -397,13 +397,13 @@ pub fn list() -> Vec<StLinkInfo> {
         if vid != ST_VID { continue }
         let Some(model) = model_for_pid(pid) else { continue };
         let serial = rd("serial").unwrap_or_default();
-        let mut d = vec![("Modell".to_string(), model.to_string()), ("Seriennummer".into(), serial.clone()),
+        let mut d = vec![("Model".to_string(), model.to_string()), ("Serial number".into(), serial.clone()),
                          ("USB VID:PID".into(), format!("{vid:04X}:{pid:04X}"))];
-        for (l, f) in [("USB bcdDevice", "bcdDevice"), ("Produktname (USB)", "product"), ("Hersteller", "manufacturer"),
-                       ("USB-Geschwindigkeit (Mbit/s)", "speed")] {
+        for (l, f) in [("USB bcdDevice", "bcdDevice"), ("Product name (USB)", "product"), ("Manufacturer", "manufacturer"),
+                       ("USB speed (Mbit/s)", "speed")] {
             if let Some(x) = rd(f) { d.push((l.into(), x)) }
         }
-        d.push(("USB-Anschluss".into(), e.file_name().to_string_lossy().into_owned()));
+        d.push(("USB location".into(), e.file_name().to_string_lossy().into_owned()));
         out.push(StLinkInfo { serial, model: model.into(), hint: String::new(), details: d });
     }
     out
@@ -413,24 +413,24 @@ pub fn list() -> Vec<StLinkInfo> {
 fn demo() -> Vec<StLinkInfo> {
     let mk = |serial: &str, model: &str, pid: &str, board: &str, com: &str, drive: &str, fw: &str| {
         let d = vec![
-            ("Modell".to_string(), model.to_string()),
-            ("Seriennummer".into(), serial.into()),
+            ("Model".to_string(), model.to_string()),
+            ("Serial number".into(), serial.into()),
             ("USB VID:PID".into(), format!("0483:{pid}")),
             ("USB bcdDevice".into(), "1.00".into()),
-            ("Produktname (USB)".into(), "STM32 STLink".into()),
-            ("Hersteller".into(), "STMicroelectronics".into()),
-            ("Treiber-Dienst".into(), "usbccgp".into()),
-            ("Treiberversion".into(), "2.2.0.0".into()),
-            ("USB-Anschluss".into(), "Port_#0003.Hub_#0001".into()),
-            ("Virtueller COM-Port".into(), com.into()),
-            ("Laufwerk".into(), drive.into()),
-            ("Laufwerksname".into(), format!("NOD_{}", board.trim_start_matches("NUCLEO-"))),
+            ("Product name (USB)".into(), "STM32 STLink".into()),
+            ("Manufacturer".into(), "STMicroelectronics".into()),
+            ("Driver service".into(), "usbccgp".into()),
+            ("Driver version".into(), "2.2.0.0".into()),
+            ("USB location".into(), "Port_#0003.Hub_#0001".into()),
+            ("Virtual COM port".into(), com.into()),
+            ("Drive".into(), drive.into()),
+            ("Volume label".into(), format!("NOD_{}", board.trim_start_matches("NUCLEO-"))),
             ("Firmware".into(), fw.into()),
-            ("Firmware-Build".into(), "Mar 18 2024 10:12:43".into()),
-            ("Board-Link (MBED.HTM)".into(), format!("https://www.st.com/en/evaluation-tools/{}.html", board.to_lowercase())),
+            ("Firmware build".into(), "Mar 18 2024 10:12:43".into()),
+            ("Board link (MBED.HTM)".into(), format!("https://www.st.com/en/evaluation-tools/{}.html", board.to_lowercase())),
             ("Board".into(), board.into()),
-            ("USB-Schnittstellen".into(), format!("ST-Link Debug [STLinkWinUSB]\nUSB-Massenspeichergerät [USBSTOR]\nSTMicroelectronics STLink Virtual COM Port ({com}) [usbser]")),
-            ("Geräteinstanz".into(), format!("USB\\VID_0483&PID_{pid}\\{serial}")),
+            ("USB interfaces".into(), format!("ST-Link Debug [STLinkWinUSB]\nUSB Mass Storage Device [USBSTOR]\nSTMicroelectronics STLink Virtual COM Port ({com}) [usbser]")),
+            ("Device instance".into(), format!("USB\\VID_0483&PID_{pid}\\{serial}")),
         ];
         StLinkInfo { serial: serial.into(), model: model.into(), hint: format!("{board} · {com}"), details: d }
     };

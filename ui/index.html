@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,15 +8,16 @@
 </head>
 <body>
 <header class="topbar">
-  <button id="toggleSidebar" class="icon-btn" title="Einstellungen ein-/ausblenden (Strg+B)" aria-label="Einstellungen ein-/ausblenden">
+  <button id="toggleSidebar" class="icon-btn" aria-label="Show or hide settings"
+    data-tip="Show or hide the settings panel (Ctrl+B).">
     <svg viewBox="0 0 24 24" width="18" height="18"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </button>
   <span class="app-title">strtt GUI</span>
-  <span class="status" id="status"><span class="dot" id="statusDot"></span><span id="statusText">Getrennt</span></span>
-  <span class="stats mono" id="stats" hidden></span>
+  <span class="status" id="status" data-tip="Connection state. While reconnecting, the current attempt number is shown here."><span class="dot" id="statusDot"></span><span id="statusText">Disconnected</span></span>
+  <span class="stats mono" id="stats" hidden data-tip="Average duration of one read/write cycle and total bytes received (RX) and sent (TX) in this connection."></span>
   <span class="spacer"></span>
-  <button id="btnConnect" class="btn pri">Connect</button>
-  <button id="btnDisconnect" class="btn" disabled>Disconnect</button>
+  <button id="btnConnect" class="btn pri" data-tip="Connect to the selected ST-LINK and start reading RTT. With auto-reconnect enabled, it keeps retrying until it succeeds or you click Disconnect.">Connect</button>
+  <button id="btnDisconnect" class="btn" disabled data-tip="Close the connection and stop all reconnect attempts.">Disconnect</button>
 </header>
 
 <div class="layout">
@@ -25,95 +26,103 @@
       <h4>ST-LINK</h4>
       <div class="row">
         <div class="dd grow" id="dd">
-          <button class="dd-btn" id="ddBtn" type="button"><span id="ddLabel">Automatisch</span><span class="caret">▾</span></button>
+          <button class="dd-btn" id="ddBtn" type="button" data-tip="Choose the debug probe. Hover a probe in the list to see everything known about it."><span id="ddLabel">Automatic</span><span class="caret">▾</span></button>
           <div class="dd-list" id="ddList" hidden></div>
         </div>
-        <button id="btnRefresh" class="btn small" title="Liste aktualisieren">⟳</button>
+        <button id="btnRefresh" class="btn small" data-tip="Search for connected ST-LINK probes again.">⟳</button>
       </div>
-      <input id="manualSerial" class="mono" data-key="manualSerial" placeholder="Seriennummer eingeben" spellcheck="false" hidden>
-      <label class="check"><input type="checkbox" id="tcp" data-key="tcp"> Über ST-LINK-Server verbinden (gemeinsam mit der IDE)</label>
+      <input id="manualSerial" class="mono" data-key="manualSerial" placeholder="Enter serial number" spellcheck="false" hidden
+        data-tip="Serial number of the ST-LINK to use, e.g. 066EFF303435554157105544.">
+      <label class="check" data-tip="Connect through the ST-LINK server instead of USB directly. Use this to share the probe with a running debug session in your IDE (enable “Shared ST-LINK” there)."><input type="checkbox" id="tcp" data-key="tcp"> Connect via ST-LINK server (shared with IDE)</label>
       <div id="tcpPortRow" hidden>
-        <label for="tcpPort">Server-Port</label>
-        <input id="tcpPort" type="number" min="1" max="65535" data-key="tcpPort" value="7184">
+        <label for="tcpPort">Server port</label>
+        <input id="tcpPort" type="number" min="1" max="65535" data-key="tcpPort" value="7184"
+          data-tip="TCP port of the ST-LINK server. The default is 7184.">
       </div>
       <div class="grid2">
         <div>
-          <label for="ap">Access Port</label>
-          <input id="ap" type="number" min="0" max="255" data-key="ap" value="0">
+          <label for="ap">Access port</label>
+          <input id="ap" type="number" min="0" max="255" data-key="ap" value="0"
+            data-tip="Debug access port (AP) used for memory access. Usually 0; STM32H7 and STM32H5 need 1.">
         </div>
         <div>
-          <label for="interval">Abfrageintervall (ms)</label>
-          <input id="interval" type="number" min="0" data-key="interval" value="1">
-        </div>
-      </div>
-    </section>
-
-    <section class="p">
-      <h4>RTT-Suche</h4>
-      <div class="grid2">
-        <div>
-          <label for="ramstart">RAM-Startadresse</label>
-          <input id="ramstart" class="mono" data-key="ramstart" value="0x20000000" spellcheck="false">
-        </div>
-        <div>
-          <label for="ramsize">Suchbereich (KB)</label>
-          <input id="ramsize" class="mono" data-key="ramsize" value="16" spellcheck="false">
+          <label for="interval">Poll interval (ms)</label>
+          <input id="interval" type="number" min="0" data-key="interval" value="1"
+            data-tip="Pause between two RTT polls in milliseconds. Raise it to reduce CPU and USB load, e.g. when sharing the probe with the IDE.">
         </div>
       </div>
     </section>
 
     <section class="p">
-      <h4>Kanäle</h4>
+      <h4>RTT search</h4>
       <div class="grid2">
         <div>
-          <label for="upCh">Anzeigen</label>
-          <select id="upCh" data-key="upCh">
-            <option value="0">Kanal 0</option>
-            <option value="all">Alle Kanäle</option>
-            <option value="1">Kanal 1</option>
-            <option value="2">Kanal 2</option>
-            <option value="3">Kanal 3</option>
+          <label for="ramstart">RAM start address</label>
+          <input id="ramstart" class="mono" data-key="ramstart" value="0x20000000" spellcheck="false"
+            data-tip="Address where the search for the RTT control block (“SEGGER RTT”) starts. Hex (0x…) or decimal.">
+        </div>
+        <div>
+          <label for="ramsize">Search range (KB)</label>
+          <input id="ramsize" class="mono" data-key="ramsize" value="16" spellcheck="false"
+            data-tip="How many kilobytes of RAM are searched for the RTT control block, starting at the RAM start address.">
+        </div>
+      </div>
+    </section>
+
+    <section class="p">
+      <h4>Channels</h4>
+      <div class="grid2">
+        <div>
+          <label for="upCh">Show</label>
+          <select id="upCh" data-key="upCh" data-tip="Which RTT up channel (target to host) is shown in the output. “All channels” prefixes each line with its channel number.">
+            <option value="0">Channel 0</option>
+            <option value="all">All channels</option>
+            <option value="1">Channel 1</option>
+            <option value="2">Channel 2</option>
+            <option value="3">Channel 3</option>
           </select>
         </div>
         <div>
-          <label for="downCh">Senden auf</label>
-          <select id="downCh" data-key="downCh">
-            <option value="0">Kanal 0</option>
-            <option value="1">Kanal 1</option>
-            <option value="2">Kanal 2</option>
-            <option value="3">Kanal 3</option>
+          <label for="downCh">Send to</label>
+          <select id="downCh" data-key="downCh" data-tip="RTT down channel (host to target) that sent text and hex data are written to.">
+            <option value="0">Channel 0</option>
+            <option value="1">Channel 1</option>
+            <option value="2">Channel 2</option>
+            <option value="3">Channel 3</option>
           </select>
         </div>
       </div>
     </section>
 
     <section class="p">
-      <h4>Auto-Reconnect</h4>
-      <label class="check"><input type="checkbox" id="autoReconnect" data-key="autoReconnect" checked> Automatisch neu verbinden</label>
+      <h4>Auto-reconnect</h4>
+      <label class="check" data-tip="After a failed connect or a lost connection, try again automatically until it works or you click Disconnect."><input type="checkbox" id="autoReconnect" data-key="autoReconnect" checked> Reconnect automatically</label>
       <div class="grid2">
         <div>
-          <label for="retryMs">Wartezeit (ms)</label>
-          <input id="retryMs" type="number" min="100" step="100" data-key="retryMs" value="1000">
+          <label for="retryMs">Retry delay (ms)</label>
+          <input id="retryMs" type="number" min="100" step="100" data-key="retryMs" value="1000"
+            data-tip="Wait time between two connection attempts in milliseconds.">
         </div>
         <div>
-          <label for="watchdogS" title="Neu verbinden, wenn so lange keine Daten vom Target kamen. 0 = aus">Watchdog (s, 0 = aus)</label>
-          <input id="watchdogS" type="number" min="0" data-key="watchdogS" value="0">
+          <label for="watchdogS">Watchdog (s, 0 = off)</label>
+          <input id="watchdogS" type="number" min="0" data-key="watchdogS" value="0"
+            data-tip="Reconnect if no data arrived from the target for this many seconds, e.g. after a target reset. 0 turns the watchdog off.">
         </div>
       </div>
     </section>
 
     <section class="p">
-      <h4>Diagnose</h4>
-      <label for="verbosity">Meldungen</label>
-      <select id="verbosity" data-key="verbosity">
-        <option value="-3">Keine</option>
-        <option value="0" selected>Fehler</option>
-        <option value="1">Fehler und Warnungen</option>
+      <h4>Diagnostics</h4>
+      <label for="verbosity">Messages</label>
+      <select id="verbosity" data-key="verbosity" data-tip="How many messages from the ST-LINK driver are shown in the output.">
+        <option value="-3">None</option>
+        <option value="0">Errors</option>
+        <option value="1">Errors and warnings</option>
         <option value="2">Info</option>
-        <option value="3">Debug</option>
-        <option value="4">Debug mit USB-Verkehr</option>
+        <option value="3" selected>All messages</option>
+        <option value="4">All messages incl. USB traffic</option>
       </select>
-      <label class="check"><input type="checkbox" id="cycle" data-key="cycle"> Zykluszeit und Datenmengen anzeigen</label>
+      <label class="check" data-tip="Show the cycle time and the received and sent byte counts in the top bar."><input type="checkbox" id="cycle" data-key="cycle"> Show cycle time and data counters</label>
     </section>
   </aside>
   <div class="flyout" id="flyout" hidden></div>
@@ -121,39 +130,42 @@
   <main class="main">
     <section class="p out-panel">
       <div class="row head">
-        <h4>Target-Ausgabe</h4>
+        <h4>Target output</h4>
         <span class="spacer"></span>
-        <label class="check inline"><input type="checkbox" id="optTs" data-key="optTs" checked> Zeitstempel</label>
-        <label class="check inline"><input type="checkbox" id="optHex" data-key="optHex"> Hex-Ansicht</label>
-        <label class="check inline"><input type="checkbox" id="optTx" data-key="optTx" checked> Gesendetes</label>
-        <label class="check inline"><input type="checkbox" id="optLog" data-key="optLog" checked> Meldungen</label>
-        <label class="check inline"><input type="checkbox" id="optScroll" data-key="optScroll" checked> Autoscroll</label>
-        <button id="btnCopy" class="btn small">Kopieren</button>
-        <button id="btnClear" class="btn small">Leeren</button>
+        <label class="check inline" data-tip="Prefix every line with the time it was received."><input type="checkbox" id="optTs" data-key="optTs" checked> Timestamps</label>
+        <label class="check inline" data-tip="Show received data as hex bytes with an ASCII column instead of text."><input type="checkbox" id="optHex" data-key="optHex"> Hex view</label>
+        <label class="check inline" data-tip="Also show the data you sent, marked with »."><input type="checkbox" id="optTx" data-key="optTx" checked> Sent data</label>
+        <label class="check inline" data-tip="Also show messages from the ST-LINK driver."><input type="checkbox" id="optLog" data-key="optLog" checked> Messages</label>
+        <label class="check inline" data-tip="Always scroll to the newest line."><input type="checkbox" id="optScroll" data-key="optScroll" checked> Autoscroll</label>
+        <button id="btnCopy" class="btn small" data-tip="Copy the visible output to the clipboard.">Copy</button>
+        <button id="btnClear" class="btn small" data-tip="Clear the output.">Clear</button>
       </div>
       <div id="term" class="term mono" tabindex="0"></div>
     </section>
 
     <section class="p send-panel">
-      <h4>Senden</h4>
+      <h4>Send</h4>
       <div class="row">
-        <input id="txText" class="grow" placeholder="Text an Target … (Enter sendet, ↑/↓ Verlauf)" spellcheck="false" autocomplete="off">
-        <select id="eol" data-key="eol" title="Zeilenende">
+        <input id="txText" class="grow" placeholder="Text to target … (Enter sends, ↑/↓ history)" spellcheck="false" autocomplete="off"
+          data-tip="Text sent to the target as UTF-8. Enter sends, ↑/↓ browse previously sent lines.">
+        <select id="eol" data-key="eol" data-tip="Line ending appended to every text you send.">
           <option value="crlf">\r\n</option>
           <option value="lf">\n</option>
           <option value="cr">\r</option>
-          <option value="none">keins</option>
+          <option value="none">none</option>
         </select>
-        <button id="btnSendText" class="btn pri">Senden</button>
+        <button id="btnSendText" class="btn pri" data-tip="Send the text plus the selected line ending.">Send</button>
       </div>
       <div class="row">
-        <input id="txHex" class="grow mono" placeholder="Hex: 01 A0 FF 3C  oder  01A0FF3C  oder  0x01,0xA0" spellcheck="false" autocomplete="off">
+        <input id="txHex" class="grow mono" placeholder="Hex: 01 A0 FF 3C  or  01A0FF3C  or  0x01,0xA0" spellcheck="false" autocomplete="off"
+          data-tip="Raw bytes in hex. Separators (space, comma, colon, dash) and 0x prefixes are optional. Enter sends; the input stays so you can repeat it.">
         <span id="hexInfo" class="hint"></span>
-        <button id="btnSendHex" class="btn pri">Hex senden</button>
+        <button id="btnSendHex" class="btn pri" data-tip="Send the hex bytes exactly as entered, without a line ending.">Send hex</button>
       </div>
     </section>
   </main>
 </div>
+<div class="tooltip" id="tooltip" hidden></div>
 
 <script src="app.js"></script>
 </body>

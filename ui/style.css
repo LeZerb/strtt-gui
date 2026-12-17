@@ -125,3 +125,7 @@ input.invalid { border-color: var(--err); }
 .flyout .use { margin-top: 8px; }
 body.collapsed .flyout { display: none; }
 .stats { font-size: 11.5px; color: var(--muted); }
+.tooltip {
+  position: fixed; z-index: 100; max-width: 320px; padding: 6px 9px; border-radius: 6px; pointer-events: none;
+  background: #23262c; color: #f1f3f5; font-size: 12px; line-height: 1.4; box-shadow: 0 4px 14px rgba(0,0,0,.3);
+}

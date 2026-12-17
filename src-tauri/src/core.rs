@@ -30,18 +30,18 @@ pub fn set_serial(serial: &str) {
 
 pub fn err_text(code: i32) -> String {
     let t = match code {
-        -4 => "allgemeiner Fehler",
-        -5 => "Probe beschäftigt",
-        -6 => "Zeitüberschreitung",
-        -300 => "ungültiges Target",
-        -301 => "Target-Initialisierung fehlgeschlagen",
-        -302 => "Target antwortet nicht",
-        -305 => "Target-Fehler",
-        -307 => "Speicherzugriff abgebrochen",
-        -1000 => "interner Fehler",
+        -4 => "general error",
+        -5 => "probe busy",
+        -6 => "timeout",
+        -300 => "invalid target",
+        -301 => "target initialization failed",
+        -302 => "target not responding",
+        -305 => "target failure",
+        -307 => "memory access aborted",
+        -1000 => "internal error",
         _ => "",
     };
-    if t.is_empty() { format!("Code {code}") } else { format!("{t}, Code {code}") }
+    if t.is_empty() { format!("code {code}") } else { format!("{t}, code {code}") }
 }
 
 pub struct Rtt(*mut c_void);
@@ -111,8 +111,8 @@ unsafe extern "C" fn log_hook(level: c_int, text: *const c_char) {
         return;
     }
     let prefix = match level {
-        0 => "Fehler: ",
-        1 => "Warnung: ",
+        0 => "Error: ",
+        1 => "Warning: ",
         3 | 4 => "Debug: ",
         _ => "",
     };
