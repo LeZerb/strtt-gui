@@ -2,9 +2,9 @@ Based on [strtt](https://github.com/phryniszak/strtt) by phryniszak, licensed un
 
 # strtt GUI
 
-A Windows RTT terminal for STM32 targets via ST-LINK. It shows SEGGER RTT output as text or hex, sends text or raw bytes
-back to the target, and reconnects on its own when the target resets or the probe is unplugged. The strtt core and
-libusb are built into a single portable exe, so no separate `strtt.exe` and no installation are needed.
+An RTT terminal for STM32 targets via ST-LINK, for Windows and Linux. It shows SEGGER RTT output as text or hex, sends
+text or raw bytes back to the target, and reconnects on its own when the target resets or the probe is unplugged. The
+strtt core is built into the program, so no separate `strtt.exe` is needed. On Windows it is a single portable exe.
 
 ## Things that are easy to miss
 
@@ -22,7 +22,7 @@ libusb are built into a single portable exe, so no separate `strtt.exe` and no i
   and it is selected again when it comes back. Connections retry automatically, with an optional no-data watchdog.
 - **Probes get names.** Hover a probe in the list for an info card where you can set a nickname. The list shows the
   nickname, otherwise the drive's volume label. Nicknames are saved in `strtt-gui-nicknames.json` and all other settings
-  in `strtt-gui-settings.json`, both next to the exe.
+  in `strtt-gui-settings.json`, both next to the exe on Windows and in `~/.config/strtt-gui/` on Linux.
 - **The "…" menus.** Toolbar buttons that do not fit the window move into a "…" menu, and the "…" above the port field
   sets the ST-LINK server address (default `127.0.0.1`).
 - **Ctrl+B** shows or hides the settings panel. The version at its bottom tells you exactly which build you are running.
@@ -32,13 +32,33 @@ libusb are built into a single portable exe, so no separate `strtt.exe` and no i
 Put `strtt-gui.exe` and `WebView2Loader.dll` into the same folder and start the exe. No installation needed.
 Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB driver.
 
+## Usage (Linux x86_64 and aarch64)
+
+Three packages, all with the same program:
+
+- `strtt-gui-linux-<arch>.AppImage`: make it executable (`chmod +x`) and start it. Needs no installation.
+- `strtt-gui-linux-<arch>.deb`: `sudo apt install ./strtt-gui-linux-<arch>.deb` (Debian, Ubuntu, Raspberry Pi OS).
+  Installs the program, a menu entry and the udev rule for ST-LINK access.
+- `strtt-gui-linux-<arch>.tar.gz`: the plain binary. Needs `libwebkit2gtk-4.1-0` and `libusb-1.0-0` installed.
+
+To open an ST-LINK over USB without root, Linux needs the udev rule `49-strtt-stlink.rules` (in the tarball and in
+`packaging/linux/`). The .deb installs it. For the AppImage or the tarball, install it once and replug the probe:
+```bash
+sudo cp 49-strtt-stlink.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+```
+The "ST-LINK server" connection works on Linux too, with ST's ST-LINK server for Linux. The info card shows fewer
+details than on Windows (no drive, volume label or firmware files).
+
+## Using the program
+
 - **ST-LINK**: drop-down of all connected probes. Hovering an entry opens an info card to the right with
   everything that can be read without opening the probe: model, serial number, VID:PID, USB revision,
   driver and version, USB location, virtual COM port, drive and volume label, firmware version and build
   (from DETAILS.TXT), board (from MBED.HTM) and USB interfaces. The card stays open until another probe is
   hovered (or ×, Esc, click elsewhere). “Automatic” uses the first probe found; hovering it highlights the probe
   it would pick (asked from the ST-LINK server, or in libusb order for USB). The serial can also be typed in.
-- **Nicknames**: set in the info card. Saved in `strtt-gui-nicknames.json` next to the exe (serial → nickname).
+- **Nicknames**: set in the info card. Saved in `strtt-gui-nicknames.json` (serial → nickname), in the same folder as
+  the settings.
   The list shows nickname, otherwise the volume label, otherwise the model note (e.g. “no mass storage”).
 - **Connection**: via the ST-LINK server by default (shared with the IDE, port 7184; the “…” above the port sets
   the server address, default 127.0.0.1), or USB directly, access port
@@ -61,8 +81,8 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
   non-printable bytes) for 2 seconds shows it twice as large just above it.
 - Every control has a one-sentence tooltip that appears after hovering it (or its label) for 2 seconds
   (`HOVER_DELAY_MS` in `ui/app.js`, also used by the character magnifier).
-- **Ctrl+B** or ☰ shows/hides the settings. All settings are saved in `strtt-gui-settings.json` next to the exe
-  and restored on start. A chosen ST-LINK follows the probe: while it is attached it is selected in the list,
+- **Ctrl+B** or ☰ shows/hides the settings. All settings are saved in `strtt-gui-settings.json` (Windows: next to the exe,
+  Linux: `~/.config/strtt-gui/`) and restored on start. A chosen ST-LINK follows the probe: while it is attached it is selected in the list,
   when it disappears its serial becomes the manual serial number, and it is selected again when it comes back
   (the list is checked every 2.5 s).
 - Sending: text field (Enter, ↑/↓ history, selectable line ending) and hex field (`01 A0 FF`, `01A0FF`, `0x01,0xA0`).
@@ -82,14 +102,23 @@ The script builds a static libusb for mingw once, then the exe
 
 Tested with Rust 1.97 and mingw-w64 GCC 13 (win32 threads, the Debian/Ubuntu default).
 
-**GitHub**: `.github/workflows/build-windows.yml` runs the same build on every push and pull request
-(Ubuntu runner, mingw-w64) and uploads `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + README + LICENSE) as an
-artifact under *Actions*. Pushing a tag like `v1.0.0` or `1.0.0` also creates a release with `strtt-gui-win-x64.zip`.
+Linux packages for the machine's own architecture (Debian/Ubuntu, needs Rust; `--bundle` also needs Node.js):
+```bash
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libusb-1.0-0-dev libxdo-dev libssl-dev librsvg2-dev
+./scripts/build-linux.sh            # plain binary: src-tauri/target/release/strtt-gui
+./scripts/build-linux.sh --bundle   # also .deb and AppImage in src-tauri/target/release/bundle/
+```
+
+**GitHub**: `.github/workflows/build.yml` runs these builds on every push and pull request: Windows x64 (Ubuntu
+runner, mingw-w64) and Linux x86_64 and aarch64 (Ubuntu 22.04 runners, so the binaries also run on older
+distributions). Under *Actions*, each run offers `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + README + LICENSE)
+and the Linux packages as artifacts. Pushing a tag like `v1.0.0` or `1.0.0` also creates a release with
+`strtt-gui-win-x64.zip` and, per Linux architecture, the AppImage, the .deb and the tarball.
 The version shown at the bottom of the settings panel is the tag name for tag builds, otherwise
 `git describe` (or `dev`), followed by the short commit hash.
 The workflow expects this folder (with `src-tauri/`, `ui/`, `scripts/`) to be the repository root.
 
-Linux (for development): `sudo apt install libwebkit2gtk-4.1-dev libusb-1.0-0-dev`, then `cd src-tauri && cargo run`.
+For development on Linux: `cd src-tauri && cargo run`.
 With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect talks to a simulated target
 (`STRTT_GUI_DEMO=crash` simulates a crashing core).
 
@@ -101,8 +130,9 @@ With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect ta
 - `src-tauri/src/worker.rs` – every connection attempt runs in a worker process (the same exe started with
   `--rtt-worker`). If the C/C++ core crashes, only the worker dies and the GUI reconnects.
 - `src-tauri/src/core.rs` – Rust wrapper around the core, `main.rs` – GUI side and connect/reconnect loop,
-  `stlink.rs` – ST-LINK detection (Windows: cfgmgr32 + drive serial numbers).
+  `stlink.rs` – ST-LINK detection (Windows: cfgmgr32 + drive serial numbers, Linux: `/sys/bus/usb/devices`).
 - `ui/` – user interface (plain HTML/CSS/JS, no build step).
+- `packaging/linux/` – udev rule for ST-LINK access on Linux.
 
 ## License
 GPL-3.0, see [LICENSE](https://github.com/LeZerb/strtt-gui/blob/main/LICENSE). The vendored strtt core is

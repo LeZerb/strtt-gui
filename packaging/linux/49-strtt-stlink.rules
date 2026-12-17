@@ -1,0 +1,5 @@
+# ST-LINK probes (STMicroelectronics, VID 0483): lets the logged-in user open them without root.
+# Installed by the strtt-gui .deb. For the AppImage or the plain binary, copy it by hand:
+#   sudo cp 49-strtt-stlink.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+# then unplug and replug the ST-LINK.
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="3744|3748|374a|374b|374d|374e|374f|3752|3753|3754|3755|3757", MODE="0660", GROUP="plugdev", TAG+="uaccess"

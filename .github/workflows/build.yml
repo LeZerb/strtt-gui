@@ -1,0 +1,126 @@
+# Builds strtt-gui for Windows x64 (portable exe, cross-compiled with mingw-w64 like
+# scripts/build-windows.sh) and Linux x86_64 + aarch64 (AppImage, .deb and plain binary, like
+# scripts/build-linux.sh) and uploads everything as artifacts. A pushed tag also creates a
+# GitHub release with all packages attached (tags like "v1.0.0" or "1.0.0").
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*", "[0-9]*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # only needed for the release on tag pushes
+
+jobs:
+  windows-x64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # tags for the version shown in the settings panel
+
+      - name: Install mingw-w64
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Cache static libusb (mingw)
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/strtt-gui/libusb-mingw
+          key: libusb-1.0.29-mingw-${{ runner.os }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: x86_64-pc-windows-gnu
+
+      - name: Build
+        run: bash scripts/build-windows.sh
+
+      - name: Package
+        run: |
+          R=src-tauri/target/x86_64-pc-windows-gnu/release
+          mkdir -p dist/strtt-gui release
+          cp "$R/strtt-gui.exe" "$R/WebView2Loader.dll" README.md LICENSE dist/strtt-gui/
+          (cd dist && zip -qr ../release/strtt-gui-win-x64.zip strtt-gui)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: strtt-gui-win-x64
+          path: dist/strtt-gui/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-win-x64
+          path: release/
+          if-no-files-found: error
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04 # older glibc, so the binaries also run on older distributions
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config file curl wget \
+            libwebkit2gtk-4.1-dev libusb-1.0-0-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: linux-${{ matrix.arch }}
+
+      - name: Build (binary, .deb, AppImage)
+        run: bash scripts/build-linux.sh --bundle
+
+      - name: Package
+        run: |
+          A=${{ matrix.arch }}
+          R=src-tauri/target/release
+          mkdir -p release dist/strtt-gui-linux-$A
+          cp "$R"/bundle/appimage/*.AppImage release/strtt-gui-linux-$A.AppImage
+          cp "$R"/bundle/deb/*.deb release/strtt-gui-linux-$A.deb
+          cp "$R/strtt-gui" README.md LICENSE packaging/linux/49-strtt-stlink.rules dist/strtt-gui-linux-$A/
+          tar -C dist -czf release/strtt-gui-linux-$A.tar.gz strtt-gui-linux-$A
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: release/
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [windows-x64, linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: release/*
+          fail_on_unmatched_files: true

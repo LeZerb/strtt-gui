@@ -380,7 +380,7 @@ mod win {
 }
 
 // ---------------------------------------------------------------------------
-// Linux (development and tests only): /sys/bus/usb/devices
+// Linux: /sys/bus/usb/devices (STRTT_GUI_DEMO=1 shows example probes for UI tests)
 // ---------------------------------------------------------------------------
 #[cfg(not(windows))]
 pub fn list() -> Vec<StLinkInfo> {

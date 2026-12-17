@@ -50,7 +50,8 @@ const MAX_DOM_LINES = 8000;  // visible lines in the output
 // ---------------------------------------------------------------------------
 const fields = [...document.querySelectorAll("[data-key]")];
 
-// Settings live in strtt-gui-settings.json next to the exe (older versions used localStorage)
+// Settings live in strtt-gui-settings.json (Windows: next to the exe, Linux: ~/.config/strtt-gui;
+// older versions used localStorage)
 async function loadSettings() {
   let s = null;
   try { s = await invoke("get_settings"); } catch (_) {}
@@ -788,7 +789,7 @@ function renderDdList() {
 }
 
 // ---------------------------------------------------------------------------
-// Nicknames (stored in strtt-gui-nicknames.json next to the exe)
+// Nicknames (stored in strtt-gui-nicknames.json, same folder as the settings)
 // ---------------------------------------------------------------------------
 // "Automatic": ask the core which probe it would pick and highlight it
 let autoSeq = 0;

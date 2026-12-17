@@ -289,13 +289,33 @@ fn send(state: State<'_, AppState>, data: Vec<u8>) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
-// Nicknames: serial -> nickname, stored as JSON next to the exe (portable)
+// Settings and nicknames are JSON files in data_dir()
 // ---------------------------------------------------------------------------
+
+/// Folder for the JSON files. Windows: next to the exe (portable). Linux: `$XDG_CONFIG_HOME/strtt-gui`
+/// or `~/.config/strtt-gui`, because the program folder (/usr/bin, the AppImage mount) is read-only.
+fn data_dir() -> Result<std::path::PathBuf, String> {
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(exe.parent().ok_or("no exe folder")?.to_path_buf())
+    }
+    #[cfg(not(windows))]
+    {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+            .ok_or("no config folder (HOME is not set)")?;
+        Ok(base.join("strtt-gui"))
+    }
+}
+
+// Nicknames: serial -> nickname
 const NICK_FILE: &str = "strtt-gui-nicknames.json";
 
 fn nick_path() -> Result<std::path::PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    Ok(exe.parent().ok_or("no exe folder")?.join(NICK_FILE))
+    Ok(data_dir()?.join(NICK_FILE))
 }
 
 fn load_nicks() -> std::collections::BTreeMap<String, String> {
@@ -325,15 +345,15 @@ fn set_nickname(serial: String, nickname: String) -> Result<(), String> {
         map.insert(serial, nick.to_string());
     }
     let text = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-    write_beside_exe(NICK_FILE, &text)
+    write_data_file(NICK_FILE, &text)
 }
 
 const SETTINGS_FILE: &str = "strtt-gui-settings.json";
 
-/// Write a file next to the exe via a temporary file, so a crash never leaves half a file
-fn write_beside_exe(name: &str, text: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().ok_or("no exe folder")?;
+/// Write a file in data_dir() via a temporary file, so a crash never leaves half a file
+fn write_data_file(name: &str, text: &str) -> Result<(), String> {
+    let dir = data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let path = dir.join(name);
     let tmp = dir.join(format!("{name}.tmp"));
     std::fs::write(&tmp, text)
@@ -343,15 +363,14 @@ fn write_beside_exe(name: &str, text: &str) -> Result<(), String> {
 
 #[tauri::command]
 fn get_settings() -> Option<serde_json::Value> {
-    let exe = std::env::current_exe().ok()?;
-    let text = std::fs::read_to_string(exe.parent()?.join(SETTINGS_FILE)).ok()?;
+    let text = std::fs::read_to_string(data_dir().ok()?.join(SETTINGS_FILE)).ok()?;
     serde_json::from_str(&text).ok()
 }
 
 #[tauri::command]
 fn set_settings(settings: serde_json::Value) -> Result<(), String> {
     let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    write_beside_exe(SETTINGS_FILE, &text)
+    write_data_file(SETTINGS_FILE, &text)
 }
 
 #[tauri::command]
