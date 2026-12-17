@@ -163,8 +163,8 @@ body.collapsed .flyout { display: none; }
 .out-panel .head { position: relative; }
 .tools { display: flex; justify-content: flex-end; align-items: center; flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .tools-inner { display: flex; align-items: center; flex: none; width: max-content; }
-.titem { display: inline-flex; align-items: center; gap: 6px; }
-.titem:has(> [hidden]) { display: none; }
+.titem { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-wrap: nowrap; }
+.titem:has(> [hidden]:only-child) { display: none; }
 .tgroup:empty, .tgroup.gone { display: none; }
 .tools .more { padding: 2px 8px; margin-right: 4px; letter-spacing: 1px; }
 .more-menu {
