@@ -27,6 +27,8 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
 - Every control has a tooltip that appears after hovering it (or its label) for 2 seconds.
 - **Ctrl+B** or ☰ shows/hides the settings. All settings are saved.
 - Sending: text field (Enter, ↑/↓ history, selectable line ending) and hex field (`01 A0 FF`, `01A0FF`, `0x01,0xA0`).
+  Sent data is shown like received data (same layout, blue). Non-printable bytes appear as a one-character box with
+  their two hex digits inside (hover for the value).
   All bytes 0x00–0xFF can be sent.
 
 ## Building

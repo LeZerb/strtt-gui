@@ -72,17 +72,6 @@ function fmtTs(t) {
 }
 const hex2 = (b) => b.toString(16).toUpperCase().padStart(2, "0");
 const toHex = (bytes) => Array.from(bytes, hex2).join(" ");
-function escapeBytes(bytes) {
-  let s = "";
-  for (const b of bytes) {
-    if (b === 0x0a) s += "\\n";
-    else if (b === 0x0d) s += "\\r";
-    else if (b === 0x09) s += "\\t";
-    else if (b >= 0x20 && b < 0x7f) s += String.fromCharCode(b);
-    else s += "\\x" + hex2(b);
-  }
-  return s;
-}
 
 function newLine(ts, cls) {
   const div = document.createElement("div");
@@ -99,11 +88,27 @@ function newLine(ts, cls) {
   r.lines++;
   return txt;
 }
-const BOX = "\u25A1"; // □ placeholder for non-printable bytes
-function asciiChar(b, keepTab) {
-  if (b >= 0x20 && b < 0x7f) return String.fromCharCode(b);
-  if (keepTab && b === 0x09) return "\t";
-  return BOX;
+// Non-printable bytes are shown as a box with their two hex digits stacked inside ("tofu"),
+// exactly one character wide so monospaced columns stay aligned.
+const printable = (b, keepTab) => (b >= 0x20 && b < 0x7f) || (keepTab && b === 0x09);
+function tofu(b) {
+  const t = document.createElement("span");
+  t.className = "tofu";
+  const h = hex2(b);
+  t.innerHTML = `<i>${h[0]}</i><i>${h[1]}</i>`;
+  t.title = `0x${h}`;
+  return t;
+}
+// Append bytes as ASCII text (runs of printable characters as text, the rest as tofu boxes)
+function appendAscii(parent, bytes, keepTab, hide = []) {
+  let run = "";
+  const flushRun = () => { if (run) { parent.appendChild(document.createTextNode(run)); run = ""; } };
+  for (const b of bytes) {
+    if (hide.includes(b)) continue;
+    if (printable(b, keepTab)) run += String.fromCharCode(b);
+    else { flushRun(); parent.appendChild(tofu(b)); }
+  }
+  flushRun();
 }
 function hexRow(ts, cls, prefix, part) {
   const txt = newLine(ts, cls);
@@ -117,7 +122,7 @@ function hexRow(ts, cls, prefix, part) {
   sep.textContent = " │ ";
   const a = document.createElement("span");
   a.className = "asc";
-  a.textContent = Array.from(part, (b) => asciiChar(b, false)).join("");
+  appendAscii(a, part, false);
   div.insertBefore(h, txt);
   div.insertBefore(sep, txt);
   div.insertBefore(a, txt);
@@ -146,11 +151,14 @@ function lineBreak() {
   return { mode: "none", hide: [] };
 }
 
-function byteSpan(text, pos) {
+// One received byte as its own element (fixed-length mode), so a right click can align to it.
+// b: a byte value (shown as ASCII/tofu) or a string (shown as is, used for hex digits)
+function byteSpan(b, pos, keepTab) {
   const sp = document.createElement("span");
   sp.className = "b";
   sp.dataset.pos = pos;
-  sp.textContent = text;
+  if (typeof b === "string") sp.textContent = b;
+  else appendAscii(sp, [b], keepTab);
   return sp;
 }
 
@@ -184,7 +192,7 @@ function renderOpen(hex, lb) {
     div.appendChild(span);
   }
   if (hex) {
-    div.appendChild(document.createTextNode("  " + o.prefix)); // "  " aligns with "» " of sent rows
+    div.appendChild(document.createTextNode("  " + o.prefix));
     const h = document.createElement("span");
     h.className = "hex";
     const sep = document.createElement("span");
@@ -197,22 +205,21 @@ function renderOpen(hex, lb) {
       o.bytes.forEach((b, i) => {
         if (i) h.appendChild(document.createTextNode(" "));
         h.appendChild(byteSpan(hex2(b), o.start + i));
-        a.appendChild(byteSpan(asciiChar(b, false), o.start + i));
+        a.appendChild(byteSpan(b, o.start + i, false));
       });
       const padLen = 47 - (o.bytes.length * 3 - 1);
       if (padLen > 0) h.appendChild(document.createTextNode(" ".repeat(padLen)));
     } else {
       h.textContent = toHex(o.bytes).padEnd(47, " ");
-      a.textContent = Array.from(o.bytes, (b) => asciiChar(b, false)).join("");
+      appendAscii(a, o.bytes, false);
     }
     div.append(h, sep, a);
   } else if (lb.mode === "fixed") {
     div.appendChild(document.createTextNode(o.prefix));
-    o.bytes.forEach((b, i) => div.appendChild(byteSpan(asciiChar(b, true), o.start + i)));
+    o.bytes.forEach((b, i) => div.appendChild(byteSpan(b, o.start + i, true)));
   } else {
-    let t = o.prefix;
-    for (const b of o.bytes) if (!lb.hide.includes(b)) t += asciiChar(b, true);
-    div.appendChild(document.createTextNode(t));
+    if (o.prefix) div.appendChild(document.createTextNode(o.prefix));
+    appendAscii(div, o.bytes, true, lb.hide);
   }
 }
 
@@ -230,7 +237,7 @@ function renderEntry(e) {
       const pos = e.pos + i;
       // break before this byte?
       const brk = r.open && ((lb.mode === "fixed" && pos >= lb.first && (pos - lb.first) % lb.len === 0)
-        || (lb.mode === "none" && hex && r.open.bytes.length >= 16));
+        || (lb.mode !== "fixed" && hex && r.open.bytes.length >= 16)); // hex rows hold at most 16 bytes
       if (brk) { if (dirty) renderOpen(hex, lb); dirty = false; closeOpen(); }
       if (!r.open) { r.open = { ch: e.ch, ts: e.ts, start: pos, bytes: [], el: null, prefix: sel === "all" ? `ch${e.ch}│ ` : "" }; }
       r.open.bytes.push(b);
@@ -244,10 +251,12 @@ function renderEntry(e) {
   if (e.kind === "tx") {
     if (!$("optTx").checked) return;
     closeOpen();
+    // Same layout as received data, only the colour differs; non-printable bytes are shown as □
     if (hex) {
-      for (let i = 0; i < e.bytes.length; i += 16) hexRow(e.ts, "tx", "» ", e.bytes.subarray(i, i + 16));
+      for (let i = 0; i < e.bytes.length; i += 16) hexRow(e.ts, "tx", "  ", e.bytes.subarray(i, i + 16));
     } else {
-      newLine(e.ts, "tx").data = "» " + escapeBytes(e.bytes);
+      const hide = lineBreak().hide; // line break bytes are hidden like in received text
+      appendAscii(newLine(e.ts, "tx").parentNode, e.bytes, true, hide);
     }
     return;
   }

@@ -138,3 +138,15 @@ body.collapsed .flyout { display: none; }
 .term .b { cursor: context-menu; border-radius: 2px; }
 .term .b:hover { background: color-mix(in srgb, var(--accent) 25%, transparent); outline: 1px solid var(--accent); }
 [hidden] { display: none !important; }
+
+/* Non-printable byte: two hex digits stacked in a box, exactly one character wide */
+.tofu {
+  display: inline-block; position: relative; width: 1ch; height: 1.05em; line-height: 0;
+  vertical-align: -0.18em; box-sizing: border-box; border: 1px solid currentColor; border-radius: 1px; opacity: .8;
+}
+.tofu i {
+  position: absolute; left: 0; right: 0; text-align: center; font-style: normal; font-weight: 700;
+  font-size: 0.5em; line-height: 1;
+}
+.tofu i:first-child { top: 0.05em; }
+.tofu i:last-child { bottom: 0.05em; }
