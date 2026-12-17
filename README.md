@@ -30,7 +30,8 @@ Requires the WebView2 runtime (part of Windows 10/11) and ST's ST-LINK USB drive
 - **Output toolbar** (left to right): line break, hex view, wrap lines │ timestamps, sent data, messages │
   font size, autoscroll │ copy, clear. It stays one row; what does not fit moves, from the left, into the “…” menu.
 - **Output**: hex rows hold the largest power of two bytes (1, 2, 4, 8, 16, 32, …) that fits the window width;
-  a line break ends a row earlier. An index line with the column offsets stays at the top (hover: hex and decimal). In text view long
+  a line break ends a row earlier. An index line with the column offsets stays at the top (hover: hex and decimal).
+  In text view with “Fixed length” line breaks, an editor-style ruler (`0....5....10...15`) stays at the top instead. In text view long
   lines wrap (continuation lines start under the data, after the timestamp); “Wrap lines” off keeps them on
   one line with horizontal scrolling. Adjustable font size. Pointing at any character (timestamp, hex or text, also the boxes for
   non-printable bytes) for 2 seconds shows it twice as large just above it.

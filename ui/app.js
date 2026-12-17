@@ -10,6 +10,7 @@ const STORE_KEY = "strtt-gui-settings-v3";
 // One delay for everything that appears when the pointer rests on something
 // (tooltips, the character magnifier)
 const HOVER_DELAY_MS = 2000;
+const MAG_MIN_PX = 20; // smallest font size of the character magnifier
 // Keep a position:fixed popup completely inside the window (shrinks it and lets it scroll if needed)
 const EDGE = 8;
 function clampFixed(el) {
@@ -112,8 +113,6 @@ function updateForm() {
   // "First" ranges from 0 to length-1
   const lbLen = Math.max(1, parseInt($("lbLen").value, 10) || 16);
   $("lbFirst").max = String(lbLen - 1);
-  const lbFirst = parseInt($("lbFirst").value, 10);
-  if (Number.isFinite(lbFirst) && (lbFirst < 0 || lbFirst >= lbLen)) $("lbFirst").value = String(((lbFirst % lbLen) + lbLen) % lbLen);
   if (typeof toolbar !== "undefined") toolbar.layout();
 }
 
@@ -382,6 +381,27 @@ function hexHeader() {
   div.append(h, Object.assign(document.createElement("span"), { className: "sep", textContent: " │ " }), a);
   return div;
 }
+// Text view with fixed-length lines: editor-style ruler "0....5....10...15", pinned at the top
+function textRuler() {
+  const lb = lineBreak();
+  const div = document.createElement("div");
+  div.className = "line hexhead ruler";
+  const meta = ($("optTs").checked ? TS_LEN : 0) + ($("upCh").value === "all" ? 5 : 0);
+  setHang(div, meta);
+  div.appendChild(document.createTextNode(" ".repeat(meta)));
+  const cols = new Array(lb.len).fill(".");
+  for (let i = 0; i < lb.len; i += 5) {
+    const num = String(i);
+    if (i + num.length > lb.len) break; // number would not fit at the end
+    for (let k = 0; k < num.length; k++) cols[i + k] = num[k];
+  }
+  cols.forEach((ch, i) => {
+    const sp = Object.assign(document.createElement("span"), { className: "off" + (ch === "." ? " rdot" : ""), textContent: ch });
+    sp.dataset.off = i;
+    div.appendChild(sp);
+  });
+  return div;
+}
 function trimDom() {
   if (r.lines > MAX_DOM_LINES) {
     const remove = r.lines - MAX_DOM_LINES + 500;
@@ -415,6 +435,7 @@ function rerender() {
   term.textContent = "";
   resetRenderState();
   if ($("optHex").checked) term.appendChild(hexHeader());
+  else if ($("lbMode").value === "fixed") term.appendChild(textRuler());
   pending = [];
   for (const e of entries) renderEntry(e);
   trimDom();
@@ -605,6 +626,18 @@ for (const el of fields) {
 }
 for (const id of ["optTs", "optHex", "optTx", "optLog", "upCh", "lbMode", "lbByte", "lbLen", "lbFirst"]) $(id).addEventListener("change", rerender);
 $("optWrap").addEventListener("change", applyWrap);
+// "First" ranges from 0 to length-1; checked when an entry is finished, not on every keystroke
+function clampFirst() {
+  const len = Math.max(1, parseInt($("lbLen").value, 10) || 16);
+  const v = parseInt($("lbFirst").value, 10);
+  if (Number.isFinite(v) && (v < 0 || v >= len)) {
+    $("lbFirst").value = String(((v % len) + len) % len);
+    saveSettings();
+    rerender();
+  }
+}
+$("lbLen").addEventListener("change", clampFirst);
+$("lbFirst").addEventListener("change", clampFirst);
 // hex rows follow the output width (and font size)
 let fitTimer = null;
 function refit() {
@@ -1007,7 +1040,7 @@ document.addEventListener("wheel", () => { if (tipEl) hideTip(); }, { passive: t
   }
   function hide() { mag.hidden = true; }
   function show(c) {
-    const fs = parseFloat(getComputedStyle(term).fontSize) * 2;
+    const fs = Math.max(MAG_MIN_PX, parseFloat(getComputedStyle(term).fontSize) * 2); // twice the size, at least 20 px
     mag.textContent = "";
     mag.style.fontSize = fs + "px";
     mag.style.color = c.color;
@@ -1059,12 +1092,17 @@ var toolbar = (() => {
     const firstShown = groups.find((g) => !g.classList.contains("gone") && g.children.length);
     if (firstShown && btn.hidden) firstShown.classList.add("first");
   }
+  let lastSig = "";
   function layout() {
+    // nothing that affects the width changed (e.g. typing digits): leave the DOM alone
+    const sig = [tools.clientWidth, ...units.map((u) => visible(u.el) ? u.el.offsetWidth : -1)].join(",");
+    if (sig === lastSig) return;
+    const active = document.activeElement;
     const open = !menu.hidden;
     restore();
     btn.hidden = true;
     markFirst();
-    if (inner.offsetWidth <= tools.clientWidth) { menu.hidden = true; return; }
+    if (inner.offsetWidth <= tools.clientWidth) { menu.hidden = true; finish(active); return; }
     btn.hidden = false;
     const moved = [];
     for (const u of units) {
@@ -1083,6 +1121,12 @@ var toolbar = (() => {
     markFirst();
     menu.hidden = !open;
     if (open) place();
+    finish(active);
+  }
+  function finish(active) {
+    // moving an element in the DOM takes the focus away: give it back
+    if (active && active !== document.body && active.isConnected && document.activeElement !== active) active.focus({ preventScroll: true });
+    lastSig = [tools.clientWidth, ...units.map((u) => visible(u.el) ? u.el.offsetWidth : -1)].join(",");
   }
   function place() {
     const hb = btn.getBoundingClientRect(), pb = menu.offsetParent.getBoundingClientRect();

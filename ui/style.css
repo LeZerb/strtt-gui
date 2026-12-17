@@ -206,3 +206,4 @@ body.collapsed .flyout { display: none; }
 }
 .term .hexhead .hex, .term .hexhead .asc { color: var(--muted); }
 .term .hexhead .off:hover { color: var(--accent); }
+.term .ruler .rdot { opacity: .55; }
