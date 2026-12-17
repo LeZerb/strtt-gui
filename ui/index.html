@@ -47,7 +47,7 @@
         </div>
         <div>
           <label for="interval">Poll interval (ms)</label>
-          <input id="interval" type="number" min="0" data-key="interval" value="1"
+          <input id="interval" type="number" min="0" max="10000" data-key="interval" value="1"
             data-tip="Pause between two RTT polls in milliseconds; raise it to reduce CPU and USB load.">
         </div>
       </div>
@@ -101,12 +101,12 @@
       <div class="grid2">
         <div>
           <label for="retryMs">Retry delay (ms)</label>
-          <input id="retryMs" type="number" min="100" step="100" data-key="retryMs" value="1000"
+          <input id="retryMs" type="number" min="100" max="600000" step="100" data-key="retryMs" value="1000"
             data-tip="Wait time between two connection attempts in milliseconds.">
         </div>
         <div>
           <label for="watchdogS">Watchdog (s, 0 = off)</label>
-          <input id="watchdogS" type="number" min="0" data-key="watchdogS" value="0"
+          <input id="watchdogS" type="number" min="0" max="3600" data-key="watchdogS" value="0"
             data-tip="Reconnect if no data arrived from the target for this many seconds (0 turns the watchdog off).">
         </div>
       </div>
@@ -152,7 +152,7 @@
             </span>
             <span id="lbFixedRow" class="tsub" hidden>
               <label class="inline" for="lbLen">Length</label>
-              <input id="lbLen" class="w-num" type="number" min="1" data-key="lbLen" value="16"
+              <input id="lbLen" class="w-num" type="number" min="1" max="4096" data-key="lbLen" value="16"
                 data-tip="Number of received bytes shown per line.">
               <label class="inline" for="lbFirst">First</label>
               <input id="lbFirst" class="w-num" type="number" min="0" data-key="lbFirst" value="0"
@@ -168,7 +168,7 @@
           </span>
           <span class="tgroup">
             <span class="titem"><label class="inline" for="fontSize">Font size</label>
-            <input id="fontSize" class="w-num" type="number" min="8" max="40" step="1" value="13" data-key="fontSize"
+            <input id="fontSize" class="w-num" type="number" min="4" max="80" step="1" value="13" data-key="fontSize"
               data-tip="Font size of the output window in pixels."></span>
             <span class="titem"><label class="check inline" data-tip="Always scroll to the newest line."><input type="checkbox" id="optScroll" data-key="optScroll" checked> Autoscroll</label></span>
           </span>

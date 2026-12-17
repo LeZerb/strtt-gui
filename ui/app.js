@@ -10,7 +10,11 @@ const STORE_KEY = "strtt-gui-settings-v3";
 // One delay for everything that appears when the pointer rests on something
 // (tooltips, the character magnifier)
 const HOVER_DELAY_MS = 2000;
-const MAG_MIN_PX = 20; // smallest font size of the character magnifier
+// Magnifier font size: twice the output font size, kept between MAG_MIN_PX and MAG_MAX_PX,
+// but never smaller than the output font itself
+const MAG_MIN_PX = 20;
+const MAG_MAX_PX = 50;
+const FONT_MIN_PX = 4, FONT_MAX_PX = 80; // output font size range
 // Keep a position:fixed popup completely inside the window (shrinks it and lets it scroll if needed)
 const EDGE = 8;
 function clampFixed(el) {
@@ -91,7 +95,7 @@ function validate() {
   return [ok("ramstart", NUM), ok("ramsize", NUM), ok("ap", /^\d+$/), ok("interval", /^\d+$/), ok("tcpPort", /^\d+$/), ok("lbByte", /^(0x)?[0-9a-f]{1,2}$/i), ok("lbLen", /^[1-9]\d*$/), ok("lbFirst", /^\d+$/)].every(Boolean);
 }
 function applyFontSize() {
-  const v = Math.min(40, Math.max(8, parseInt($("fontSize").value, 10) || 13));
+  const v = Math.min(FONT_MAX_PX, Math.max(FONT_MIN_PX, parseInt($("fontSize").value, 10) || 13));
   if (term.style.getPropertyValue("--term-fs") === v + "px") return;
   term.style.setProperty("--term-fs", v + "px");
   if (typeof refit === "function") refit();
@@ -636,6 +640,35 @@ function clampFirst() {
     rerender();
   }
 }
+// Invalid entries are corrected when the entry is finished (Enter or leaving the field), never
+// while typing: numbers are clipped to their min/max, unreadable values go back to the last valid one.
+const lastValid = new Map();
+const TEXT_RULES = {
+  ramstart: (v) => { const n = parseNum(v); return NUM.test(v.trim()) && n >= 0 && n <= 0xffffffff ? "0x" + n.toString(16).toUpperCase().padStart(8, "0") : null; },
+  ramsize: (v) => { const n = parseNum(v); return NUM.test(v.trim()) ? String(Math.min(4096, Math.max(1, n))) : null; },
+  lbByte: (v) => { const t = v.trim().replace(/^0x/i, ""); return /^[0-9a-f]{1,2}$/i.test(t) ? "0x" + t.toUpperCase().padStart(2, "0") : null; },
+};
+function fixEntry(el) {
+  let v = null;
+  if (el.type === "number") {
+    const n = parseInt(el.value, 10);
+    if (Number.isFinite(n)) {
+      const min = el.min !== "" ? +el.min : -Infinity, max = el.max !== "" ? +el.max : Infinity;
+      v = String(Math.min(max, Math.max(min, n)));
+    }
+  } else if (TEXT_RULES[el.id]) v = TEXT_RULES[el.id](el.value);
+  else return;
+  if (v === null) v = lastValid.get(el) ?? el.defaultValue;
+  if (v !== el.value) { el.value = v; el.dispatchEvent(new Event("input")); }
+  lastValid.set(el, el.value);
+}
+for (const el of document.querySelectorAll('input[type="number"], #ramstart, #ramsize, #lbByte')) {
+  lastValid.set(el, el.value);
+  el.addEventListener("focus", () => lastValid.set(el, el.value));
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter") fixEntry(el); });
+}
+// capture phase: runs before the other change handlers, so they see the corrected value
+document.addEventListener("change", (e) => { if (e.target.matches?.('input[type="number"], #ramstart, #ramsize, #lbByte')) fixEntry(e.target); }, true);
 $("lbLen").addEventListener("change", clampFirst);
 $("lbFirst").addEventListener("change", clampFirst);
 // hex rows follow the output width (and font size)
@@ -1040,7 +1073,8 @@ document.addEventListener("wheel", () => { if (tipEl) hideTip(); }, { passive: t
   }
   function hide() { mag.hidden = true; }
   function show(c) {
-    const fs = Math.max(MAG_MIN_PX, parseFloat(getComputedStyle(term).fontSize) * 2); // twice the size, at least 20 px
+    const base = parseFloat(getComputedStyle(term).fontSize);
+    const fs = Math.max(base, Math.min(MAG_MAX_PX, Math.max(MAG_MIN_PX, base * 2)));
     mag.textContent = "";
     mag.style.fontSize = fs + "px";
     mag.style.color = c.color;
