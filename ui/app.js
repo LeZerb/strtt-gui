@@ -1077,6 +1077,9 @@ document.addEventListener("wheel", () => { if (tipEl) hideTip(); }, { passive: t
   function show(c) {
     const base = parseFloat(getComputedStyle(term).fontSize);
     const fs = Math.max(base, Math.min(MAG_MAX_PX, Math.max(MAG_MIN_PX, base * 2)));
+    // same size and same content as on screen (large fonts): nothing to gain, don't show it.
+    // The index line and ruler still show, because they add the hex + decimal value.
+    if (fs <= base && c.text === undefined) return;
     mag.textContent = "";
     mag.style.fontSize = fs + "px";
     mag.style.color = c.color;
