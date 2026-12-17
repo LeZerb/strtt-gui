@@ -1022,6 +1022,8 @@ window.addEventListener("blur", hideTip);
 document.addEventListener("keydown", hideTip, true);
 document.addEventListener("wheel", () => { if (tipEl) hideTip(); }, { passive: true });
 
+invoke("app_version").then(([v, c]) => { $("appVer").textContent = `${v} · ${c}`; }).catch(() => {});
+
 (async function init() {
   const s = await loadSettings();
   setDd(s.probe || "auto");

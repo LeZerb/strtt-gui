@@ -62,6 +62,8 @@ Tested with Rust 1.97 and mingw-w64 GCC 13 (win32 threads, the Debian/Ubuntu def
 **GitHub**: `.github/workflows/build-windows.yml` runs the same build on every push and pull request
 (Ubuntu runner, mingw-w64) and uploads `strtt-gui-win-x64` (exe + `WebView2Loader.dll` + README) as an
 artifact under *Actions*. Pushing a tag like `v1.0.0` also creates a release with `strtt-gui-win-x64.zip`.
+The version shown at the bottom of the settings panel is the tag name for tag builds, otherwise
+`git describe` (or `dev`), followed by the short commit hash.
 The workflow expects this folder (with `src-tauri/`, `ui/`, `scripts/`) to be the repository root.
 
 Linux (for development): `sudo apt install libwebkit2gtk-4.1-dev libusb-1.0-0-dev`, then `cd src-tauri && cargo run`.

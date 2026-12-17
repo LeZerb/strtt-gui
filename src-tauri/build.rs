@@ -2,8 +2,41 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
+    build_version();
     build_strtt();
     tauri_build::build()
+}
+
+/// Version shown in the GUI: the tag name for tag builds, otherwise `git describe` (or "dev"),
+/// plus the short commit hash. GitHub Actions provides GITHUB_REF_TYPE/GITHUB_REF_NAME/GITHUB_SHA;
+/// local builds ask git; builds without git show "dev" / "unknown".
+fn build_version() {
+    let git = |args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new("git").args(args).current_dir("..").output().ok()?;
+        let s = String::from_utf8(out.stdout).ok()?.trim().to_string();
+        (out.status.success() && !s.is_empty()).then_some(s)
+    };
+    let version = if env::var("GITHUB_REF_TYPE").as_deref() == Ok("tag") {
+        env::var("GITHUB_REF_NAME").unwrap_or_default()
+    } else {
+        git(&["describe", "--tags", "--dirty"]).unwrap_or_else(|| "dev".into())
+    };
+    let commit = env::var("GITHUB_SHA")
+        .ok()
+        .map(|s| s.chars().take(7).collect())
+        .or_else(|| git(&["rev-parse", "--short=7", "HEAD"]))
+        .unwrap_or_else(|| "unknown".into());
+    println!("cargo:rustc-env=STRTT_GUI_VERSION={version}");
+    println!("cargo:rustc-env=STRTT_GUI_COMMIT={commit}");
+    for v in ["GITHUB_REF_TYPE", "GITHUB_REF_NAME", "GITHUB_SHA"] {
+        println!("cargo:rerun-if-env-changed={v}");
+    }
+    // rebuild when HEAD moves or tags change
+    for f in ["../.git/HEAD", "../.git/refs/tags", "../.git/refs/heads", "../.git/packed-refs"] {
+        if std::path::Path::new(f).exists() {
+            println!("cargo:rerun-if-changed={f}");
+        }
+    }
 }
 
 /// Builds the strtt core (OpenOCD ST-LINK driver + StRtt) and links libusb statically.

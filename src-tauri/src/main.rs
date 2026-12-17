@@ -355,6 +355,11 @@ fn set_settings(settings: serde_json::Value) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn app_version() -> (String, String) {
+    (env!("STRTT_GUI_VERSION").to_string(), env!("STRTT_GUI_COMMIT").to_string())
+}
+
+#[tauri::command]
 async fn auto_pick(tcp: bool, tcp_host: String, tcp_port: u16) -> Result<autopick::AutoPick, String> {
     tauri::async_runtime::spawn_blocking(move || autopick::pick(tcp, &tcp_host, tcp_port)).await.map_err(|e| e.to_string())
 }
@@ -370,7 +375,7 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![connect, disconnect, send, update_config, list_stlinks, auto_pick, get_nicknames, set_nickname, get_settings, set_settings])
+        .invoke_handler(tauri::generate_handler![connect, disconnect, send, update_config, list_stlinks, auto_pick, get_nicknames, set_nickname, get_settings, set_settings, app_version])
         .on_window_event(|win, ev| {
             if let tauri::WindowEvent::Destroyed = ev {
                 use tauri::Manager;

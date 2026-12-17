@@ -217,3 +217,7 @@ body.collapsed .flyout { display: none; }
   border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / .18);
 }
 .hostpop label { margin-top: 0; }
+
+/* Version line at the bottom of the settings panel */
+.appver { margin-top: auto; padding: 2px 4px 0; font-size: 11px; color: var(--muted); text-align: right; }
+.appver span { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; user-select: text; }
