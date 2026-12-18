@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod forward;
+mod settings;
 
 use eframe::egui;
 use forward::Forwarder;
@@ -28,16 +29,18 @@ fn main() -> eframe::Result {
 #[derive(Clone, PartialEq)]
 struct Iface {
     ip: IpAddr,
+    /// adapter name ("" for all interfaces)
+    name: String,
     label: String,
 }
 
 fn interfaces() -> Vec<Iface> {
-    let mut out = vec![Iface { ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED), label: "All interfaces (0.0.0.0)".into() }];
+    let mut out = vec![Iface { ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED), name: String::new(), label: "All interfaces (0.0.0.0)".into() }];
     let mut list: Vec<_> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter(|i| i.ip().is_ipv4() && !i.is_loopback() && i.is_oper_up())
-        .map(|i| Iface { ip: i.ip(), label: format!("{} ({})", i.ip(), i.name) })
+        .map(|i| Iface { ip: i.ip(), label: format!("{} ({})", i.ip(), i.name), name: i.name })
         .collect();
     list.sort_by_key(|i| i.ip);
     out.extend(list);
@@ -57,9 +60,45 @@ struct App {
 impl App {
     fn new() -> Self {
         let ifaces = interfaces();
-        // a real network address is the safest default; "all interfaces" may clash with the server's own port
-        let iface = if ifaces.len() > 1 { 1 } else { 0 };
-        App { ifaces, iface, in_port: "7184".into(), out_port: "7184".into(), fwd: None, running_text: String::new(), error: None }
+        let saved = settings::load();
+        // The saved interface: same address, else the same adapter (its address may have changed, e.g. by
+        // DHCP). Otherwise a real network address, the safest default ("all interfaces" may clash with the
+        // server's own port).
+        let by_ip = |s: &settings::Settings| {
+            let ip = s.interface.parse::<IpAddr>().ok()?;
+            ifaces.iter().position(|f| f.ip == ip)
+        };
+        let by_name = |s: &settings::Settings| {
+            (!s.interface_name.is_empty()).then(|| ifaces.iter().position(|f| f.name == s.interface_name)).flatten()
+        };
+        let iface = saved
+            .as_ref()
+            .and_then(|s| by_ip(s).or_else(|| by_name(s)))
+            .unwrap_or(if ifaces.len() > 1 { 1 } else { 0 });
+        let port = |p: Option<u16>| p.filter(|&p| p != 0).unwrap_or(settings::DEFAULT_PORT).to_string();
+        App {
+            iface,
+            in_port: port(saved.as_ref().map(|s| s.in_port)),
+            out_port: port(saved.as_ref().map(|s| s.out_port)),
+            ifaces,
+            fwd: None,
+            running_text: String::new(),
+            error: None,
+        }
+    }
+
+    /// Remember the current choices for the next run (ports only if they are valid)
+    fn save(&self) {
+        let port = |t: &str| t.trim().parse::<u16>().ok().filter(|&p| p != 0).unwrap_or(settings::DEFAULT_PORT);
+        let s = settings::Settings {
+            interface: self.ifaces[self.iface].ip.to_string(),
+            interface_name: self.ifaces[self.iface].name.clone(),
+            in_port: port(&self.in_port),
+            out_port: port(&self.out_port),
+        };
+        if let Err(e) = settings::save(&s) {
+            eprintln!("{e}");
+        }
     }
 
     fn start(&mut self) {
@@ -79,6 +118,7 @@ impl App {
             self.error = Some("Listening on 127.0.0.1 with the same port would forward to itself.".into());
             return;
         }
+        self.save();
         match Forwarder::start(listen, target) {
             Ok(f) => {
                 self.running_text = format!("Forwarding {listen} → {target}");
@@ -200,5 +240,6 @@ impl eframe::App for App {
 impl Drop for App {
     fn drop(&mut self) {
         self.stop();
+        self.save();
     }
 }

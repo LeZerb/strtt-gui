@@ -6,4 +6,5 @@ dist/
 # written next to the exe at runtime
 strtt-gui-settings.json
 strtt-gui-nicknames.json
+stlink-forward-settings.json
 *.tmp
