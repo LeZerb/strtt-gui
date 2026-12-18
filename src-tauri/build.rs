@@ -94,7 +94,7 @@ fn build_strtt() {
     }
     if target_os == "windows" && target_env == "gnu" {
         // libstdc++ statically, so the exe needs no MinGW DLLs
-        println!("cargo:rustc-link-lib=static=stdc++");
+        println!("cargo:rustc-link-lib=static:-bundle=stdc++");
     } else if target_os == "windows" {
         // MSVC: the C++ runtime is linked automatically
     } else if target_os == "android" {
