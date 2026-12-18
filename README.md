@@ -56,8 +56,8 @@ open an ST-LINK over USB, so it only connects **through an ST-LINK server on a P
 is plugged into that PC, and the app reaches it over the network:
 
 1. ST's ST-LINK server only listens on the PC itself (127.0.0.1), so forward its port 7184 on the PC to the network.
-   On Windows the easiest way is `stlink-forward.exe` (in the Windows zip and as its own release file): pick the
-   network interface, keep both ports at 7184, click Start; it shows the bytes going up and down while it runs.
+   On Windows the easiest way is `stlink-forward.exe` (in the Windows zip and as its own release file): check the
+   network interface (it preselects a connected Ethernet or Wi-Fi adapter), keep both ports at 7184, click Start; it shows the bytes going up and down while it runs.
    It remembers the interface and ports in `stlink-forward-settings.json` next to the exe.
    Alternatively on Linux with `socat TCP-LISTEN:7184,bind=<PC address>,fork,reuseaddr TCP:127.0.0.1:7184`, or on
    Windows (as administrator) with

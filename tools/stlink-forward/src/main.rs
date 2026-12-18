@@ -31,20 +31,83 @@ struct Iface {
     ip: IpAddr,
     /// adapter name ("" for all interfaces)
     name: String,
+    /// Some("Ethernet" / "Wi-Fi") for a connected physical adapter, None for virtual ones (VPN, Hyper-V,
+    /// WSL, VirtualBox, …) and "all interfaces"
+    kind: Option<&'static str>,
     label: String,
 }
 
+/// "Ethernet" or "Wi-Fi" if the adapter is real, connected hardware of that kind
+#[cfg(windows)]
+fn physical_kind(i: &if_addrs::Interface) -> Option<&'static str> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetIfEntry2, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, MIB_IF_ROW2};
+    use windows_sys::Win32::NetworkManagement::Ndis::MediaConnectStateConnected;
+    let mut row: MIB_IF_ROW2 = unsafe { std::mem::zeroed() };
+    row.InterfaceIndex = i.index?;
+    if unsafe { GetIfEntry2(&mut row) } != 0 {
+        return None;
+    }
+    // InterfaceAndOperStatusFlags: bit 0 HardwareInterface, bit 1 FilterInterface
+    let flags = row.InterfaceAndOperStatusFlags._bitfield;
+    if flags & 0x01 == 0 || flags & 0x02 != 0 || row.MediaConnectState != MediaConnectStateConnected {
+        return None;
+    }
+    match row.Type {
+        IF_TYPE_ETHERNET_CSMACD => Some("Ethernet"),
+        IF_TYPE_IEEE80211 => Some("Wi-Fi"),
+        _ => None,
+    }
+}
+
+/// Linux: physical adapters have a device behind them in sysfs
+#[cfg(not(windows))]
+fn physical_kind(i: &if_addrs::Interface) -> Option<&'static str> {
+    let base = std::path::Path::new("/sys/class/net").join(&i.name);
+    if !base.join("device").exists() {
+        return None;
+    }
+    Some(if base.join("wireless").exists() || base.join("phy80211").exists() { "Wi-Fi" } else { "Ethernet" })
+}
+
+/// "All interfaces" first, then connected physical adapters (Ethernet before Wi-Fi), then the others
 fn interfaces() -> Vec<Iface> {
-    let mut out = vec![Iface { ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED), name: String::new(), label: "All interfaces (0.0.0.0)".into() }];
+    let mut out = vec![Iface {
+        ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        name: String::new(),
+        kind: None,
+        label: "All interfaces (0.0.0.0)".into(),
+    }];
     let mut list: Vec<_> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter(|i| i.ip().is_ipv4() && !i.is_loopback() && i.is_oper_up())
-        .map(|i| Iface { ip: i.ip(), label: format!("{} ({})", i.ip(), i.name), name: i.name })
+        .map(|i| {
+            let kind = physical_kind(&i);
+            let label = match kind {
+                Some(k) => format!("{} ({}, {k})", i.ip(), i.name),
+                None => format!("{} ({}, virtual)", i.ip(), i.name),
+            };
+            Iface { ip: i.ip(), name: i.name, kind, label }
+        })
         .collect();
-    list.sort_by_key(|i| i.ip);
+    let rank = |i: &Iface| match i.kind {
+        Some("Ethernet") => 0,
+        Some(_) => 1,
+        None => 2,
+    };
+    list.sort_by_key(|i| (rank(i), i.ip));
     out.extend(list);
     out
+}
+
+/// Default when nothing (usable) was saved: the first connected physical adapter, else the first
+/// other address; "all interfaces" only if there is nothing else (it may also clash with the
+/// ST-LINK server's own port)
+fn default_iface(ifaces: &[Iface]) -> usize {
+    ifaces
+        .iter()
+        .position(|f| f.kind.is_some())
+        .unwrap_or(if ifaces.len() > 1 { 1 } else { 0 })
 }
 
 struct App {
@@ -62,8 +125,7 @@ impl App {
         let ifaces = interfaces();
         let saved = settings::load();
         // The saved interface: same address, else the same adapter (its address may have changed, e.g. by
-        // DHCP). Otherwise a real network address, the safest default ("all interfaces" may clash with the
-        // server's own port).
+        // DHCP). Otherwise a connected physical adapter (see default_iface).
         let by_ip = |s: &settings::Settings| {
             let ip = s.interface.parse::<IpAddr>().ok()?;
             ifaces.iter().position(|f| f.ip == ip)
@@ -74,7 +136,7 @@ impl App {
         let iface = saved
             .as_ref()
             .and_then(|s| by_ip(s).or_else(|| by_name(s)))
-            .unwrap_or(if ifaces.len() > 1 { 1 } else { 0 });
+            .unwrap_or_else(|| default_iface(&ifaces));
         let port = |p: Option<u16>| p.filter(|&p| p != 0).unwrap_or(settings::DEFAULT_PORT).to_string();
         App {
             iface,
