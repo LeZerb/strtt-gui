@@ -30,6 +30,10 @@ rustup target add "$TARGET"
 cd "$ROOT/src-tauri"
 CLI=(npx --yes @tauri-apps/cli@2)
 [ -d gen/android ] || "${CLI[@]}" android init --ci
+# The generated Gradle task runs "npm run -- tauri ..." (there is no package.json): call the CLI through npx instead
+find gen/android/buildSrc -name BuildTask.kt -exec sed -i \
+  -e 's|val executable = """npm""";|val executable = """npx""";|' \
+  -e 's|listOf("run", "--", "tauri", "android"|listOf("--yes", "@tauri-apps/cli@2", "android"|' {} +
 LIBUSB_DIR_aarch64_linux_android="$PREFIX" "${CLI[@]}" android build --apk --target aarch64
 
 # Sign (Tauri builds an unsigned release APK)
