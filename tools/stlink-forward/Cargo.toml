@@ -7,6 +7,8 @@ license = "GPL-3.0-only"
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
+# egui's built-in emoji fonts as fallbacks: emoji-icon-font has the refresh symbol U+27F3
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 if-addrs = "0.16"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

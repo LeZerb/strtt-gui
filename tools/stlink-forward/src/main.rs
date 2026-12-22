@@ -9,7 +9,7 @@ mod forward;
 mod settings;
 
 use eframe::egui;
-use forward::Forwarder;
+use forward::{Forwarder, Stats};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -18,11 +18,33 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ST-LINK server forwarder")
-            .with_inner_size([460.0, 360.0])
-            .with_min_inner_size([400.0, 320.0]),
+            // Not resizable: the window sizes itself to its content (see fit_window), this is only
+            // the size of the first frame
+            .with_inner_size([470.0, 330.0])
+            .with_resizable(false),
         ..Default::default()
     };
-    eframe::run_native("stlink-forward", options, Box::new(|_cc| Ok(Box::new(App::new()))))
+    eframe::run_native(
+        "stlink-forward",
+        options,
+        Box::new(|cc| {
+            cc.egui_ctx.set_fonts(fonts());
+            Ok(Box::new(App::new()))
+        }),
+    )
+}
+
+/// egui's built-in fonts, with Hack (also built in, otherwise only used for monospace text) as the
+/// last fallback for normal text. Ubuntu-Light, the main font, has no arrows. Checked in the font
+/// files' character tables: the refresh symbol U+27F3 comes from emoji-icon-font (an egui fallback
+/// font, enabled by the "monochrome_emoji_fonts" feature), the arrow U+2192 in the status line from
+/// Hack (none of the fonts before it has one).
+fn fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    if let Some(f) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+        f.push("Hack".to_owned());
+    }
+    fonts
 }
 
 /// A listen address choice: IP and a label for the drop-down
@@ -32,7 +54,7 @@ struct Iface {
     /// adapter name ("" for all interfaces)
     name: String,
     /// Some("Ethernet" / "Wi-Fi") for a connected physical adapter, None for virtual ones (VPN, Hyper-V,
-    /// WSL, VirtualBox, …) and "all interfaces"
+    /// WSL, VirtualBox, ...) and "all interfaces"
     kind: Option<&'static str>,
     label: String,
 }
@@ -117,8 +139,21 @@ struct App {
     out_port: String,
     fwd: Option<Forwarder>,
     running_text: String,
+    /// Counters of the current or last run (shown also when stopped)
+    stats: std::sync::Arc<Stats>,
     error: Option<String>,
+    /// Width of the interface row (drop-down and refresh button) in the last frame: the content
+    /// width that the texts wrap to, and where the Start/Stop button ends
+    row_width: f32,
 }
+
+/// Size of the "Not forwarding" / "Forwarding ..." line, between the normal text (12.5) and the
+/// heading (18)
+const STATUS_SIZE: f32 = 15.0;
+/// Start and Stop have the same width, so the button doesn't move
+const START_STOP_WIDTH: f32 = 60.0;
+/// Width of the interface drop-down
+const COMBO_WIDTH: f32 = 240.0;
 
 impl App {
     fn new() -> Self {
@@ -145,7 +180,9 @@ impl App {
             ifaces,
             fwd: None,
             running_text: String::new(),
+            stats: Default::default(),
             error: None,
+            row_width: 380.0,
         }
     }
 
@@ -183,7 +220,9 @@ impl App {
         self.save();
         match Forwarder::start(listen, target) {
             Ok(f) => {
-                self.running_text = format!("Forwarding {listen} → {target}");
+                // U+2192 (arrow) comes from the Hack font (see fonts())
+                self.running_text = format!("Forwarding {listen} \u{2192} {target}");
+                self.stats = f.stats.clone();
                 self.fwd = Some(f);
             }
             Err(e) => {
@@ -202,6 +241,13 @@ impl App {
     }
 }
 
+/// Narrow square refresh button next to the interface list. The circular arrow U+27F3 comes from
+/// emoji-icon-font (see fonts()).
+fn refresh_button(ui: &mut egui::Ui) -> egui::Response {
+    let h = ui.spacing().interact_size.y;
+    ui.add(egui::Button::new("\u{27F3}").min_size(egui::vec2(h, h))).on_hover_text("Refresh")
+}
+
 fn bytes(n: u64) -> String {
     const UNITS: [&str; 4] = ["bytes", "KB", "MB", "GB"];
     let mut v = n as f64;
@@ -216,56 +262,92 @@ fn bytes(n: u64) -> String {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("ST-LINK server forwarder");
-            ui.label("Makes the ST-LINK server on this PC reachable from the network, e.g. for strtt-gui on Android.");
+            let running = self.fwd.is_some();
+            ui.vertical(|ui| {
+                // Texts wrap to the width of the form below (measured in the last frame)
+                ui.set_max_width(self.row_width);
+                ui.heading("ST-LINK server forwarder");
+                ui.label("Makes the ST-LINK server on this PC reachable from the network, e.g. for strtt-gui on Android.");
+            });
             ui.add_space(8.0);
 
-            let running = self.fwd.is_some();
-            ui.add_enabled_ui(!running, |ui| {
-                egui::Grid::new("form").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label("Listen on interface");
+            let mut start_stop = false;
+            let form = egui::Grid::new("form").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                ui.add_enabled(!running, egui::Label::new("Listen on interface"));
+                let row = ui.add_enabled_ui(!running, |ui| {
                     ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt("iface")
-                            .width(240.0)
-                            .selected_text(self.ifaces[self.iface].label.clone())
-                            .show_ui(ui, |ui| {
-                                for (i, f) in self.ifaces.iter().enumerate() {
-                                    ui.selectable_value(&mut self.iface, i, f.label.clone());
-                                }
-                            });
-                        if ui.button("⟳").on_hover_text("Read the network interfaces again").clicked() {
+                        let full = self.ifaces[self.iface].label.clone();
+                        // Long adapter names end in "…" instead of widening the window: the combo box
+                        // only truncates to the space it is given, so give it a fixed width
+                        let size = egui::vec2(COMBO_WIDTH, ui.spacing().interact_size.y);
+                        ui.allocate_ui(size, |ui| {
+                            egui::ComboBox::from_id_salt("iface")
+                                .width(COMBO_WIDTH)
+                                .truncate()
+                                .selected_text(full.clone())
+                                .show_ui(ui, |ui| {
+                                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                                    for (i, f) in self.ifaces.iter().enumerate() {
+                                        ui.selectable_value(&mut self.iface, i, f.label.clone())
+                                            .on_hover_text(f.label.clone());
+                                    }
+                                })
+                                .response
+                                .on_hover_text(full);
+                        });
+                        if refresh_button(ui).clicked() {
                             let current = self.ifaces[self.iface].clone();
                             self.ifaces = interfaces();
                             self.iface = self.ifaces.iter().position(|f| *f == current).unwrap_or(0);
                         }
-                    });
-                    ui.end_row();
-
-                    ui.label("Listen port (in)");
-                    ui.add(egui::TextEdit::singleline(&mut self.in_port).desired_width(80.0))
-                        .on_hover_text("Port the phone connects to (enter it in strtt-gui as the server port).");
-                    ui.end_row();
-
-                    ui.label("ST-LINK server port (out)");
-                    ui.add(egui::TextEdit::singleline(&mut self.out_port).desired_width(80.0))
-                        .on_hover_text("Port of the ST-LINK server on this PC (default 7184).");
-                    ui.end_row();
+                    })
+                    .response
                 });
+                let row_w = row.inner.rect.width();
+                ui.end_row();
+
+                ui.add_enabled(!running, egui::Label::new("Listen port (in)"));
+                ui.add_enabled(!running, egui::TextEdit::singleline(&mut self.in_port).desired_width(80.0))
+                    .on_hover_text("Port the phone connects to (enter it in strtt-gui as the server port).");
+                ui.end_row();
+
+                ui.add_enabled(!running, egui::Label::new("ST-LINK server port (out)"));
+                ui.horizontal(|ui| {
+                    let port = ui
+                        .add_enabled(!running, egui::TextEdit::singleline(&mut self.out_port).desired_width(80.0))
+                        .on_hover_text("Port of the ST-LINK server on this PC (default 7184).");
+                    // Start/Stop right-aligned under the refresh button
+                    let used = port.rect.width() + ui.spacing().item_spacing.x;
+                    ui.add_space((row_w - used - START_STOP_WIDTH).max(0.0));
+                    let h = ui.spacing().interact_size.y;
+                    let text = if running { "Stop" } else { "Start" };
+                    start_stop = ui.add(egui::Button::new(text).min_size(egui::vec2(START_STOP_WIDTH, h))).clicked();
+                });
+                ui.end_row();
             });
-
-            ui.add_space(8.0);
-            if running {
-                if ui.button("Stop").clicked() {
+            if start_stop {
+                if running {
                     self.stop();
+                } else {
+                    self.start();
                 }
-            } else if ui.button("Start").clicked() {
-                self.start();
             }
-            ui.add_space(8.0);
+            let running = self.fwd.is_some();
+            // label column + spacing + interface row
+            let content_w = form.response.rect.width();
+            if (content_w - self.row_width).abs() > 0.5 {
+                self.row_width = content_w;
+                ui.ctx().request_repaint();
+            }
 
-            if let Some(f) = &self.fwd {
-                let s = &f.stats;
-                ui.label(&self.running_text);
+            let below = ui.vertical(|ui| {
+                ui.set_max_width(self.row_width);
+                ui.separator();
+
+                // The counters stay visible when stopped (showing the last run, or zero)
+                let s = &self.stats;
+                let status = if running { self.running_text.as_str() } else { "Not forwarding" };
+                ui.label(egui::RichText::new(status).size(STATUS_SIZE));
                 egui::Grid::new("stats").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
                     ui.label("Up (to the server)");
                     ui.monospace(bytes(s.up.load(Ordering::Relaxed)));
@@ -284,18 +366,34 @@ impl eframe::App for App {
                 if let Some(e) = s.last_error.lock().unwrap().clone() {
                     ui.colored_label(egui::Color32::from_rgb(220, 80, 60), format!("Last problem: {e}"));
                 }
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
-            }
-            if let Some(e) = &self.error {
-                ui.colored_label(egui::Color32::from_rgb(220, 80, 60), e);
-            }
+                if running {
+                    ui.ctx().request_repaint_after(Duration::from_millis(250));
+                }
+                if let Some(e) = &self.error {
+                    ui.colored_label(egui::Color32::from_rgb(220, 80, 60), e);
+                }
 
-            ui.add_space(8.0);
-            ui.small(
-                "The ST-LINK server has no password: anyone who can reach this port can use the probe. \
-                 Use it only in a trusted network. Windows may ask to allow the program through the firewall.",
-            );
+                ui.add_space(8.0);
+                ui.small(
+                    "The ST-LINK server has no password: anyone who can reach this port can use the probe. \
+                     Use it only in a trusted network. Windows may ask to allow the program through the firewall.",
+                );
+            });
+            fit_window(ui, self.row_width, below.response.rect.bottom());
         });
+    }
+}
+
+/// Sizes the (not resizable) window to its content: as wide as the form, down to the bottom of the
+/// last text. Sizes are in points, so this also fits with Windows text scaling. An error line makes
+/// the window taller.
+fn fit_window(ui: &egui::Ui, content_w: f32, bottom: f32) {
+    // the panel's margin is the same on all sides
+    let margin = ui.min_rect().min.to_vec2();
+    let want = egui::vec2(content_w + 2.0 * margin.x, bottom + margin.y);
+    let have = ui.ctx().content_rect().size();
+    if (want - have).abs().max_elem() > 0.5 {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
     }
 }
 
