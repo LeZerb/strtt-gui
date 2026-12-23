@@ -4,7 +4,15 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// The ST-LINK server's port
 pub const DEFAULT_PORT: u16 = 7184;
+
+/// Default listen port for a given ST-LINK server port: 10000 above it (17184 for 7184, which is
+/// strtt-gui's default on Android), or 10000 below it for ports above 55535. Never the same port:
+/// on all interfaces that would reach the forwarder itself.
+pub fn default_listen(server: u16) -> u16 {
+    if server <= 55535 { server + 10000 } else { server - 10000 }
+}
 const FILE: &str = "stlink-forward-settings.json";
 
 #[derive(Serialize, Deserialize, Debug)]

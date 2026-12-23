@@ -12,14 +12,22 @@ egui = { version = "0.38", default-features = false, features = ["monochrome_emo
 if-addrs = "0.16"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# ST-LINKs used directly over USB (pure Rust: no libusb next to the exe)
+nusb = "0.2"
+# nusb's plug/unplug events come as a Stream
+futures-core = "0.3"
 
 # Windows: adapter type and "is it real hardware" for picking the default interface
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_System_SystemInformation"] }
 
 # Linux (for development): winit needs a window system backend
 [target.'cfg(unix)'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+
+[features]
+# simulated ST-LINKs for tests without hardware (see usb.rs)
+sim = []
 
 [profile.release]
 opt-level = "s"

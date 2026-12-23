@@ -1,20 +1,27 @@
-//! stlink-forward: makes the ST-LINK server on this PC reachable from the network.
+//! stlink-forward: makes the ST-LINKs on this PC reachable from the network.
 //!
 //! ST's ST-LINK server only accepts connections from the PC itself (127.0.0.1). This tool listens
-//! on a network interface and passes every connection on to the local server, for example so that
-//! strtt-gui on an Android phone can use an ST-LINK plugged into this PC.
+//! on a network interface and answers like an ST-LINK server, for example so that strtt-gui on an
+//! Android phone can use an ST-LINK plugged into this PC. Each probe is used through the local
+//! ST-LINK server where that offers it (so an IDE can share it), otherwise directly over USB.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod forward;
+mod hub;
+mod log;
 mod settings;
+mod usb;
 
 use eframe::egui;
 use forward::{Forwarder, Stats};
+use hub::{Hub, Route};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 fn main() -> eframe::Result {
+    log::init();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ST-LINK server forwarder")
@@ -137,11 +144,19 @@ struct App {
     iface: usize,
     in_port: String,
     out_port: String,
+    /// Stop still closing connections
+    stopping: Option<std::thread::JoinHandle<()>>,
+    /// the listen port was set by the user; otherwise it follows the server port (+10000)
+    in_port_set: bool,
     fwd: Option<Forwarder>,
     running_text: String,
+    /// listening on all interfaces with the ST-LINK server's port (see the note in the window)
+    port_note: bool,
     /// Counters of the current or last run (shown also when stopped)
     stats: std::sync::Arc<Stats>,
     error: Option<String>,
+    /// ST-LINKs: scans and directly used probes
+    hub: Arc<Hub>,
     /// Width of the interface row (drop-down and refresh button) in the last frame: the content
     /// width that the texts wrap to, and where the Start/Stop button ends
     row_width: f32,
@@ -172,16 +187,31 @@ impl App {
             .as_ref()
             .and_then(|s| by_ip(s).or_else(|| by_name(s)))
             .unwrap_or_else(|| default_iface(&ifaces));
-        let port = |p: Option<u16>| p.filter(|&p| p != 0).unwrap_or(settings::DEFAULT_PORT).to_string();
+        let out_port = saved.as_ref().map(|s| s.out_port).filter(|&p| p != 0).unwrap_or(settings::DEFAULT_PORT);
+        // (older versions had 7184 for both: a listen port equal to the server port becomes the default)
+        let in_port = saved
+            .as_ref()
+            .map(|s| s.in_port)
+            .filter(|&p| p != 0 && p != out_port)
+            .unwrap_or_else(|| settings::default_listen(out_port));
         App {
             iface,
-            in_port: port(saved.as_ref().map(|s| s.in_port)),
-            out_port: port(saved.as_ref().map(|s| s.out_port)),
+            in_port: in_port.to_string(),
+            out_port: out_port.to_string(),
+            in_port_set: in_port != settings::default_listen(out_port),
+            stopping: None,
             ifaces,
             fwd: None,
             running_text: String::new(),
+            port_note: false,
             stats: Default::default(),
             error: None,
+            hub: {
+                let hub = Arc::new(Hub::default());
+                hub.rescan(None); // stopped: only the probes that can be used directly count
+                hub.watch(); // and again whenever an ST-LINK is plugged in or unplugged
+                hub
+            },
             row_width: 380.0,
         }
     }
@@ -213,15 +243,21 @@ impl App {
         let ip = self.ifaces[self.iface].ip;
         let listen = SocketAddr::new(ip, in_port);
         let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), out_port);
-        if ip.is_loopback() && in_port == out_port {
-            self.error = Some("Listening on 127.0.0.1 with the same port would forward to itself.".into());
+        if in_port == out_port {
+            self.error = Some(format!(
+                "The listen port and the ST-LINK server port must differ (the forwarder would answer itself). \
+                 Suggested listen port: {}.",
+                settings::default_listen(out_port)
+            ));
             return;
         }
         self.save();
-        match Forwarder::start(listen, target) {
+        match Forwarder::start(listen, target, self.hub.clone()) {
             Ok(f) => {
+                self.hub.rescan(Some(target));
                 // U+2192 (arrow) comes from the Hack font (see fonts())
                 self.running_text = format!("Forwarding {listen} \u{2192} {target}");
+                self.port_note = in_port == settings::DEFAULT_PORT && (ip.is_unspecified() || ip.is_loopback());
                 self.stats = f.stats.clone();
                 self.fwd = Some(f);
             }
@@ -234,18 +270,65 @@ impl App {
         }
     }
 
+    /// Stop in the background: the window never waits for connections to end
     fn stop(&mut self) {
         if let Some(mut f) = self.fwd.take() {
-            f.stop();
+            let hub = self.hub.clone();
+            self.stopping = Some(std::thread::spawn(move || {
+                f.stop();
+                hub.rescan(None);
+            }));
         }
+    }
+
+    fn is_stopping(&mut self) -> bool {
+        if self.stopping.as_ref().is_some_and(|h| h.is_finished()) {
+            self.stopping = None;
+        }
+        self.stopping.is_some()
+    }
+
+    /// The ST-LINK server's address while started (None when stopped)
+    fn server(&self) -> Option<SocketAddr> {
+        let port = self.out_port.trim().parse::<u16>().ok()?;
+        self.fwd.as_ref().map(|_| SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port))
+    }
+
+    /// "available/all" and one line per probe for the tooltip
+    fn stlinks(&self) -> (String, String) {
+        let last = self.hub.last.lock().unwrap().clone();
+        let Some(list) = last else { return ("\u{2026}".into(), "Looking for ST-LINKs \u{2026}".into()) };
+        // stopped, nothing can be used from the network (and nothing was checked)
+        if self.fwd.is_none() {
+            let mut tip: String = list.iter().map(|e| format!("{}  {}\n", e.serial, e.model())).collect();
+            if list.is_empty() {
+                tip = "No ST-LINK found.\n".into();
+            }
+            tip += "\n0 because it is stopped: press Start to make them available.";
+            return (format!("0/{}", list.len()), tip);
+        }
+        let avail = list.iter().filter(|e| e.available()).count();
+        let mut tip = String::new();
+        for e in &list {
+            let how = match e.route {
+                Route::Server(_) => "via the ST-LINK server".to_string(),
+                Route::Direct if e.users > 0 => format!("direct (USB), used by {} connection(s)", e.users),
+                Route::Direct => "direct (USB)".to_string(),
+                Route::InUse => "in use by another program".to_string(),
+            };
+            tip += &format!("{}  {}: {how}\n", e.serial, e.model());
+        }
+        if list.is_empty() {
+            tip = "No ST-LINK found.\n".into();
+        }
+        (format!("{avail}/{}", list.len()), tip.trim_end().to_string())
     }
 }
 
-/// Narrow square refresh button next to the interface list. The circular arrow U+27F3 comes from
-/// emoji-icon-font (see fonts()).
-fn refresh_button(ui: &mut egui::Ui) -> egui::Response {
+/// Narrow square refresh button. The circular arrow U+27F3 comes from emoji-icon-font (see fonts()).
+fn refresh_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
     let h = ui.spacing().interact_size.y;
-    ui.add(egui::Button::new("\u{27F3}").min_size(egui::vec2(h, h))).on_hover_text("Refresh")
+    ui.add(egui::Button::new("\u{27F3}").min_size(egui::vec2(h, h))).on_hover_text(tip)
 }
 
 fn bytes(n: u64) -> String {
@@ -263,15 +346,20 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
             let running = self.fwd.is_some();
+            let stopping = self.is_stopping();
             ui.vertical(|ui| {
                 // Texts wrap to the width of the form below (measured in the last frame)
                 ui.set_max_width(self.row_width);
                 ui.heading("ST-LINK server forwarder");
-                ui.label("Makes the ST-LINK server on this PC reachable from the network, e.g. for strtt-gui on Android.");
+                ui.label(
+                    "Makes the ST-LINKs on this PC reachable from the network, e.g. for strtt-gui on Android: \
+                     through the ST-LINK server where it offers them, otherwise directly over USB.",
+                );
             });
             ui.add_space(8.0);
 
             let mut start_stop = false;
+            let mut rescan = false;
             let form = egui::Grid::new("form").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                 ui.add_enabled(!running, egui::Label::new("Listen on interface"));
                 let row = ui.add_enabled_ui(!running, |ui| {
@@ -295,7 +383,7 @@ impl eframe::App for App {
                                 .response
                                 .on_hover_text(full);
                         });
-                        if refresh_button(ui).clicked() {
+                        if refresh_button(ui, "Read the network adapters again (only while stopped)").clicked() {
                             let current = self.ifaces[self.iface].clone();
                             self.ifaces = interfaces();
                             self.iface = self.ifaces.iter().position(|f| *f == current).unwrap_or(0);
@@ -307,8 +395,16 @@ impl eframe::App for App {
                 ui.end_row();
 
                 ui.add_enabled(!running, egui::Label::new("Listen port (in)"));
-                ui.add_enabled(!running, egui::TextEdit::singleline(&mut self.in_port).desired_width(80.0))
-                    .on_hover_text("Port the phone connects to (enter it in strtt-gui as the server port).");
+                if ui
+                    .add_enabled(!running, egui::TextEdit::singleline(&mut self.in_port).desired_width(80.0))
+                    .on_hover_text(
+                        "Port the phone connects to (enter it in strtt-gui as the server port). \
+                         By default 10000 above the ST-LINK server port.",
+                    )
+                    .changed()
+                {
+                    self.in_port_set = true;
+                }
                 ui.end_row();
 
                 ui.add_enabled(!running, egui::Label::new("ST-LINK server port (out)"));
@@ -316,12 +412,25 @@ impl eframe::App for App {
                     let port = ui
                         .add_enabled(!running, egui::TextEdit::singleline(&mut self.out_port).desired_width(80.0))
                         .on_hover_text("Port of the ST-LINK server on this PC (default 7184).");
-                    // Start/Stop right-aligned under the refresh button
-                    let used = port.rect.width() + ui.spacing().item_spacing.x;
-                    ui.add_space((row_w - used - START_STOP_WIDTH).max(0.0));
+                    // the listen port follows, unless it was set by hand
+                    if port.changed() && !self.in_port_set {
+                        if let Ok(p) = self.out_port.trim().parse::<u16>() {
+                            self.in_port = settings::default_listen(p).to_string();
+                        }
+                    }
+                    // Start/Stop and the ST-LINK refresh button right-aligned, that one under the
+                    // adapters' refresh button
                     let h = ui.spacing().interact_size.y;
+                    let gap = ui.spacing().item_spacing.x;
+                    let used = port.rect.width() + gap;
+                    ui.add_space((row_w - used - START_STOP_WIDTH - gap - h).max(0.0));
                     let text = if running { "Stop" } else { "Start" };
-                    start_stop = ui.add(egui::Button::new(text).min_size(egui::vec2(START_STOP_WIDTH, h))).clicked();
+                    start_stop = ui
+                        .add_enabled(!stopping, egui::Button::new(text).min_size(egui::vec2(START_STOP_WIDTH, h)))
+                        .clicked();
+                    if refresh_button(ui, "Look for ST-LINKs again (on USB, and at the ST-LINK server while started)").clicked() {
+                        rescan = true;
+                    }
                 });
                 ui.end_row();
             });
@@ -331,6 +440,9 @@ impl eframe::App for App {
                 } else {
                     self.start();
                 }
+            }
+            if rescan {
+                self.hub.rescan(self.server());
             }
             let running = self.fwd.is_some();
             // label column + spacing + interface row
@@ -346,28 +458,54 @@ impl eframe::App for App {
 
                 // The counters stay visible when stopped (showing the last run, or zero)
                 let s = &self.stats;
-                let status = if running { self.running_text.as_str() } else { "Not forwarding" };
+                let status = if running {
+                    self.running_text.as_str()
+                } else if self.stopping.is_some() {
+                    "Stopping \u{2026}"
+                } else {
+                    "Not forwarding"
+                };
                 ui.label(egui::RichText::new(status).size(STATUS_SIZE));
+                let (count, tip) = self.stlinks();
                 egui::Grid::new("stats").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                    ui.label("Up (to the server)");
+                    // hovering the label or the count lists every ST-LINK and how it is used
+                    let hover = |t: egui::RichText| egui::Label::new(t).selectable(false).sense(egui::Sense::hover());
+                    ui.add(hover("ST-LINKs available".into())).on_hover_text(&tip);
+                    ui.add(hover(egui::RichText::new(count).monospace())).on_hover_text(&tip);
+                    ui.end_row();
+                    ui.label("Up (to the ST-LINKs)");
                     ui.monospace(bytes(s.up.load(Ordering::Relaxed)));
                     ui.end_row();
-                    ui.label("Down (from the server)");
+                    ui.label("Down (from the ST-LINKs)");
                     ui.monospace(bytes(s.down.load(Ordering::Relaxed)));
                     ui.end_row();
                     ui.label("Connections");
+                    let queries = s.queries.load(Ordering::Relaxed);
                     ui.monospace(format!(
-                        "{} open, {} in total",
+                        "{} open, {} in total{}",
                         s.active.load(Ordering::Relaxed),
-                        s.total.load(Ordering::Relaxed)
-                    ));
+                        s.total.load(Ordering::Relaxed),
+                        if queries > 0 { format!(", {queries} list queries") } else { String::new() }
+                    ))
+                    .on_hover_text(
+                        "In total: connections that used an ST-LINK.\nList queries: connections that only asked \
+                         which ST-LINKs there are (strtt-gui does that e.g. for \"Automatic\").",
+                    );
                     ui.end_row();
                 });
                 if let Some(e) = s.last_error.lock().unwrap().clone() {
                     ui.colored_label(egui::Color32::from_rgb(220, 80, 60), format!("Last problem: {e}"));
                 }
-                if running {
+                if running || self.stopping.is_some() || self.hub.is_scanning() {
                     ui.ctx().request_repaint_after(Duration::from_millis(250));
+                }
+                if running && self.port_note {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(200, 150, 40),
+                        "The listen port 7184 is the ST-LINK server's own port on this PC, so the ST-LINK server \
+                         may not be able to start while this runs. To use the ST-LINK server, stop, pick another \
+                         listen port (e.g. 17184) and start again.",
+                    );
                 }
                 if let Some(e) = &self.error {
                     ui.colored_label(egui::Color32::from_rgb(220, 80, 60), e);
@@ -375,7 +513,7 @@ impl eframe::App for App {
 
                 ui.add_space(8.0);
                 ui.small(
-                    "The ST-LINK server has no password: anyone who can reach this port can use the probe. \
+                    "There is no password: anyone who can reach this port can use the probes. \
                      Use it only in a trusted network. Windows may ask to allow the program through the firewall.",
                 );
             });

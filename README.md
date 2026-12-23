@@ -54,14 +54,30 @@ Install `strtt-gui-android-arm64.apk` (allow installing apps from unknown source
 open an ST-LINK over USB, so it only connects **through an ST-LINK server on a PC** in the same network. The ST-LINK
 is plugged into that PC, and the app reaches it over the network:
 
-1. ST's ST-LINK server only listens on the PC itself (127.0.0.1), so forward its port 7184 on the PC to the network.
+1. ST's ST-LINK server only listens on the PC itself (127.0.0.1), so the PC has to offer the probes to the network.
    On Windows the easiest way is `stlink-forward.exe` (in the Windows zip and as its own release file): check the
-   network interface (it preselects a connected Ethernet or Wi-Fi adapter), keep both ports at 7184, click Start; it shows the bytes going up and down while it runs.
-   It remembers the interface and ports in `stlink-forward-settings.json` next to the exe.
-   Alternatively on Linux with `socat TCP-LISTEN:7184,bind=<PC address>,fork,reuseaddr TCP:127.0.0.1:7184`, or on
-   Windows (as administrator) with
-   `netsh interface portproxy add v4tov4 listenaddress=<PC address> listenport=7184 connectaddress=127.0.0.1 connectport=7184`.
-2. In the app, enter the PC's address as the server address, in front of the port.
+   network interface (it preselects a connected Ethernet or Wi-Fi adapter), keep the ports (the app connects to the
+   listen port 17184, the ST-LINK server has 7184; the listen port follows the server port + 10000 unless it is set
+   by hand, and the two must differ), click Start; it
+   shows the bytes going up and down while it runs. It answers the app like an ST-LINK server and uses each probe
+   through ST's ST-LINK server where that offers it (so an IDE can share the probe), otherwise **directly over USB**,
+   so the ST-LINK server does not even have to run. "ST-LINKs available" shows how many probes can be used, e.g. `1/3`;
+   hovering it lists each one: via the ST-LINK server, direct (USB), or in use by another program. Stopped, it is
+   always `0/…`, since nothing can be used from the network then. "Connections" counts the connections that used a
+   probe; those that only asked for the list are counted as list queries. It looks for probes when it
+   starts, on Start and Stop, when a client connects, when an ST-LINK is plugged in or unplugged, and on its ⟳ next to
+   Start/Stop (the ⟳ next to the network
+   interface reads the network adapters again; interface and ports can only be changed while stopped).
+   A probe is opened directly only while a client uses it (several clients share it) and is released afterwards; while
+   it is used directly, an IDE cannot open it, and the other way around. Only clients like strtt-gui (OpenOCD's
+   ST-LINK server client) are supported, not ST's own tools.
+   It remembers the interface and ports in `stlink-forward-settings.json` next to the exe, and writes a log to
+   `stlink-forward.log` there (connections, each request and how long its answer took, probe searches, USB errors),
+   which helps when a connection fails.
+   Plain port forwarding (ST-LINK server only) also works, to the same port 17184: on Linux with
+   `socat TCP-LISTEN:17184,bind=<PC address>,fork,reuseaddr TCP:127.0.0.1:7184`, or on Windows (as administrator) with
+   `netsh interface portproxy add v4tov4 listenaddress=<PC address> listenport=17184 connectaddress=127.0.0.1 connectport=7184`.
+2. In the app, enter the PC's address as the server address, in front of the port (17184).
 
 The ST-LINK server protocol has no password: anyone who can reach that port can use the probe. Only forward it in a
 trusted network, or use an SSH tunnel instead. On Android a crash in the strtt core closes the app (there is no
@@ -166,7 +182,9 @@ With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect ta
   `stlink.rs` – ST-LINK detection (Windows: cfgmgr32 + drive serial numbers, Linux: `/sys/bus/usb/devices`).
 - `ui/` – user interface (plain HTML/CSS/JS, no build step).
 - `packaging/linux/` – udev rule for ST-LINK access on Linux.
-- `tools/stlink-forward/` – small forwarder (egui) that makes the local ST-LINK server reachable from the network.
+- `tools/stlink-forward/` – small egui tool that offers the PC's ST-LINKs to the network with the ST-LINK server
+  protocol: through the local ST-LINK server or directly over USB (nusb, no libusb). `cargo build --features sim`
+  builds it with simulated probes for tests without hardware (see `src/usb.rs`).
 
 ## License
 GPL-3.0, see [LICENSE](https://github.com/LeZerb/strtt-gui/blob/main/LICENSE). The vendored strtt core is
