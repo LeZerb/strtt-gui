@@ -25,7 +25,11 @@ code { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-siz
   display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
-.app-title { font-weight: 600; }
+.app-title { font-weight: 600; white-space: nowrap; }
+/* Connect/Disconnect: both labels in the same grid cell, only one visible */
+.connbtn { display: inline-grid; }
+.connbtn > span { grid-area: 1 / 1; text-align: center; }
+.connbtn:not(.active) .cb-disconnect, .connbtn.active .cb-connect { visibility: hidden; }
 .spacer { flex: 1; }
 .status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; margin-left: 8px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); display: inline-block; }

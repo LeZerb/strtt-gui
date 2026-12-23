@@ -16,8 +16,9 @@
   <span class="status" id="status" data-tip="Connection state, including the current attempt number while reconnecting."><span class="dot" id="statusDot"></span><span id="statusText">Disconnected</span></span>
   <span class="stats mono" id="stats" hidden data-tip="Average duration of one read/write cycle and total bytes received (RX) and sent (TX) in this connection."></span>
   <span class="spacer"></span>
-  <button id="btnConnect" class="btn pri" data-tip="Connect to the selected ST-LINK and, with auto-reconnect on, keep retrying until it works or you click Disconnect.">Connect</button>
-  <button id="btnDisconnect" class="btn" disabled data-tip="Close the connection and stop all reconnect attempts.">Disconnect</button>
+  <!-- One button: Connect while disconnected, Disconnect while connecting, connected or retrying.
+       Both labels are laid over each other, so the button keeps the width of the longer one. -->
+  <button id="btnConnect" class="btn pri connbtn"><span class="cb-connect">Connect</span><span class="cb-disconnect">Disconnect</span></button>
   <!-- Only on narrow screens while the settings hide the output (see style.css). Icon: a terminal -->
   <button id="showOutput" class="icon-btn" aria-label="Show the output"
     data-tip="Show the output and hide the settings panel (Ctrl+B).">

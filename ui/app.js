@@ -469,8 +469,13 @@ function setStatus(state, text) {
   $("statusDot").className = "dot " + state;
   $("statusText").textContent = text;
   const active = state !== "disconnected";
-  $("btnConnect").disabled = active;
-  $("btnDisconnect").disabled = !active;
+  const b = $("btnConnect");
+  b.classList.toggle("active", active);
+  b.classList.toggle("pri", !active);
+  b.disabled = false;
+  b.dataset.tip = active
+    ? "Close the connection and stop all connection attempts, also the automatic reconnects."
+    : "Connect to the selected ST-LINK and, with auto-reconnect on, keep retrying until it works or you click Disconnect.";
   const canSend = state === "connected";
   for (const id of ["btnSendText", "btnSendHex"]) $(id).disabled = !canSend;
 }
@@ -525,9 +530,12 @@ async function connect() {
   catch (err) { sysLog("error", String(err)); setStatus("disconnected", "Disconnected"); }
 }
 async function disconnect() {
-  $("btnDisconnect").disabled = true;
+  $("btnConnect").disabled = true; // until the attempt or the retry wait has ended
   $("statusText").textContent = "Disconnecting …";
   try { await invoke("disconnect"); } catch (err) { sysLog("error", String(err)); }
+  // the session has ended (the backend's own "disconnected" status may still be on its way)
+  if (connState !== "disconnected") setStatus("disconnected", "Disconnected");
+  $("btnConnect").disabled = false;
 }
 
 async function sendBytes(bytes) {
@@ -615,8 +623,7 @@ $("showOutput").addEventListener("click", toggleSidebar); // phone in portrait (
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); toggleSidebar(); }
 });
-$("btnConnect").addEventListener("click", connect);
-$("btnDisconnect").addEventListener("click", disconnect);
+$("btnConnect").addEventListener("click", () => (connState === "disconnected" ? connect() : disconnect()));
 $("btnSendText").addEventListener("click", sendText);
 $("btnSendHex").addEventListener("click", sendHex);
 $("btnClear").addEventListener("click", () => { entries = []; rerender(); });
