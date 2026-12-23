@@ -28,7 +28,11 @@ fn main() -> eframe::Result {
             // Not resizable: the window sizes itself to its content (see fit_window), this is only
             // the size of the first frame
             .with_inner_size([530.0, 320.0])
-            .with_resizable(false),
+            .with_resizable(false)
+            // window and taskbar (the icon of the exe itself comes from build.rs)
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")).expect("icon.png is valid"),
+            ),
         ..Default::default()
     };
     eframe::run_native(

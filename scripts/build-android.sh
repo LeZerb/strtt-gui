@@ -41,6 +41,10 @@ cp "$ROOT/packaging/android/MainActivity.kt" gen/android/app/src/main/java/de/br
 manifest=gen/android/app/src/main/AndroidManifest.xml
 grep -q ACCESS_LOCAL_NETWORK "$manifest" || sed -i \
   's|\(<uses-permission android:name="android.permission.INTERNET" />\)|\1\n    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />|' "$manifest"
+# Launcher icon (adaptive from Android 8, plain images before) instead of Tauri's default one
+cp -r "$ROOT/packaging/android/res/." gen/android/app/src/main/res/
+grep -q android:roundIcon "$manifest" || sed -i \
+  's|\( *\)android:icon="@mipmap/ic_launcher"|&\n\1android:roundIcon="@mipmap/ic_launcher_round"|' "$manifest"
 LIBUSB_DIR_aarch64_linux_android="$PREFIX" "${CLI[@]}" android build --apk --target aarch64
 
 # Sign (Tauri builds an unsigned release APK)

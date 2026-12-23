@@ -186,6 +186,9 @@ With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect ta
   `stlink.rs` – ST-LINK detection (Windows: cfgmgr32 + drive serial numbers, Linux: `/sys/bus/usb/devices`).
 - `ui/` – user interface (plain HTML/CSS/JS, no build step).
 - `packaging/linux/` – udev rule for ST-LINK access on Linux.
+- `icons/strtt-icon.svg` – the program icon, with the variants for strtt GUI, stlink-forward, Android and 16 px as groups
+  in one SVG. `scripts/render-icons.py` renders all icon files from it (`src-tauri/icons/`,
+  `tools/stlink-forward/icons/`, `packaging/android/res/`).
 - `tools/stlink-forward/` – small egui tool that offers the PC's ST-LINKs to the network with the ST-LINK server
   protocol: through the local ST-LINK server or directly over USB (nusb, no libusb). `cargo build --features sim`
   builds it with simulated probes for tests without hardware (see `src/usb.rs`).
@@ -193,3 +196,8 @@ With `STRTT_GUI_DEMO=1` the ST-LINK list shows two example probes and Connect ta
 ## License
 GPL-3.0, see [LICENSE](https://github.com/LeZerb/strtt-gui/blob/main/LICENSE). The vendored strtt core is
 GPL-3.0 as well (`src-tauri/strtt/LICENSE`).
+
+The lettering of the program icon is based on the font [Teko](https://github.com/googlefonts/teko) (SemiBold) by the
+Indian Type Foundry, Copyright 2023 The Teko Project Authors, licensed under the
+[SIL Open Font License 1.1](https://github.com/google/fonts/blob/main/ofl/teko/OFL.txt). The letters were lengthened and
+converted to paths; the font itself is not included.
