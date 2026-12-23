@@ -23,8 +23,7 @@ strtt core is built into the program, so no separate `strtt.exe` is needed. On W
 - **Probes get names.** Hover a probe in the list for an info card where you can set a nickname. The list shows the
   nickname, otherwise the drive's volume label. Nicknames are saved in `strtt-gui-nicknames.json` and all other settings
   in `strtt-gui-settings.json`, both next to the exe on Windows and in `~/.config/strtt-gui/` on Linux.
-- **The "…" menus.** Toolbar buttons that do not fit the window move into a "…" menu, and the "…" above the port field
-  sets the ST-LINK server address (default `127.0.0.1`).
+- **The "…" menu.** Toolbar buttons that do not fit the window move into a "…" menu.
 - **Ctrl+B** shows or hides the settings panel. The version at its bottom tells you exactly which build you are running.
 
 ## Usage (Windows x64)
@@ -62,7 +61,7 @@ is plugged into that PC, and the app reaches it over the network:
    Alternatively on Linux with `socat TCP-LISTEN:7184,bind=<PC address>,fork,reuseaddr TCP:127.0.0.1:7184`, or on
    Windows (as administrator) with
    `netsh interface portproxy add v4tov4 listenaddress=<PC address> listenport=7184 connectaddress=127.0.0.1 connectport=7184`.
-2. In the app, open the "…" above the port and enter the PC's address.
+2. In the app, enter the PC's address as the server address, in front of the port.
 
 The ST-LINK server protocol has no password: anyone who can reach that port can use the probe. Only forward it in a
 trusted network, or use an SSH tunnel instead. On Android a crash in the strtt core closes the app (there is no
@@ -79,8 +78,8 @@ separate worker process), and the probe list and info card stay empty.
 - **Nicknames**: set in the info card. Saved in `strtt-gui-nicknames.json` (serial → nickname), in the same folder as
   the settings.
   The list shows nickname, otherwise the volume label, otherwise the model note (e.g. “no mass storage”).
-- **Connection**: via the ST-LINK server by default (shared with the IDE, port 7184; the “…” above the port sets
-  the server address, default 127.0.0.1), or USB directly, access port
+- **Connection**: via the ST-LINK server by default (shared with the IDE; server address, default
+  127.0.0.1, and port, default 7184, shown only for this option), or USB directly, access port
   (e.g. 1 for STM32H7/H5), poll interval.
 - **RTT search**: RAM start address and search range in KB.
 - **Channels**: which up channel is shown (or all) and which down channel data is sent to.

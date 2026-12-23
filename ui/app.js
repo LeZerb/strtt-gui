@@ -74,7 +74,7 @@ async function loadSettings() {
       tcp.checked = true;
       tcp.disabled = true;
       tcp.closest("label").dataset.tip =
-        "On Android only the ST-LINK server connection is available. Set the server address (…) to the PC running the ST-LINK server.";
+        "On Android only the ST-LINK server connection is available. Set the server address to the PC running the ST-LINK server.";
     }
   } catch (_) {}
   return s;
@@ -1205,23 +1205,4 @@ var toolbar = (() => {
   const soon = () => { clearTimeout(t); t = setTimeout(layout, 30); };
   new ResizeObserver(soon).observe(tools);
   return { layout: soon };
-})();
-
-// "…" next to the server port: ST-LINK server address (hidden, rarely needed)
-(() => {
-  const btn = $("btnHost"), pop = $("hostPop");
-  const show = () => {
-    pop.hidden = false;
-    const r = btn.getBoundingClientRect();
-    pop.style.left = `${r.right - pop.offsetWidth}px`;
-    pop.style.top = `${r.bottom + 4}px`;
-    clampFixed(pop);
-    $("tcpHost").focus();
-  };
-  btn.addEventListener("click", (e) => { e.stopPropagation(); pop.hidden ? show() : (pop.hidden = true); });
-  document.addEventListener("mousedown", (e) => { if (!pop.hidden && !pop.contains(e.target) && e.target !== btn) pop.hidden = true; });
-  $("tcpHost").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") pop.hidden = true; });
-  const mark = () => btn.classList.toggle("set", !["", "127.0.0.1", "localhost"].includes($("tcpHost").value.trim()));
-  $("tcpHost").addEventListener("input", mark);
-  setTimeout(mark, 500);
 })();

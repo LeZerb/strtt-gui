@@ -40,11 +40,18 @@
       <input id="manualSerial" class="mono" data-key="manualSerial" placeholder="Enter serial number" spellcheck="false" hidden
         data-tip="Serial number of the ST-LINK to use, also for a probe that is not plugged in.">
       <label class="check" data-tip="Connect through the ST-LINK server so the probe can be shared with a debug session in your IDE (enable “Shared ST-LINK” there)."><input type="checkbox" id="tcp" data-key="tcp" checked> Connect via ST-LINK server (shared with IDE)</label>
-      <div id="tcpPortRow">
-        <div class="lblrow"><label for="tcpPort">Server port</label>
-          <button id="btnHost" class="btn tiny" type="button" data-tip="Address of the ST-LINK server, for a server on another computer (default 127.0.0.1).">…</button></div>
-        <input id="tcpPort" type="number" min="1" max="65535" data-key="tcpPort" value="7184"
-          data-tip="TCP port of the ST-LINK server (default 7184).">
+      <!-- hidden (values kept) while "Connect via ST-LINK server" is off -->
+      <div id="tcpPortRow" class="hostport">
+        <div>
+          <label for="tcpHost">Server address</label>
+          <input id="tcpHost" class="mono" data-key="tcpHost" value="127.0.0.1" spellcheck="false"
+            data-tip="Host name or IPv4 address of the computer running the ST-LINK server (default 127.0.0.1 = this computer).">
+        </div>
+        <div>
+          <label for="tcpPort">Port</label>
+          <input id="tcpPort" type="number" min="1" max="65535" data-key="tcpPort" value="7184"
+            data-tip="TCP port of the ST-LINK server (default 7184).">
+        </div>
       </div>
       <div class="grid2">
         <div>
@@ -214,11 +221,6 @@
   </main>
 </div>
 <div class="tooltip" id="tooltip" hidden></div>
-<div class="hostpop" id="hostPop" hidden>
-  <label for="tcpHost">ST-LINK server address</label>
-  <input id="tcpHost" class="mono" data-key="tcpHost" value="127.0.0.1" spellcheck="false"
-    data-tip="Host name or IPv4 address of the computer running the ST-LINK server (default 127.0.0.1 = this computer).">
-</div>
 
 <script src="app.js"></script>
 </body>

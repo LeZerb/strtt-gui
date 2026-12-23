@@ -229,15 +229,8 @@ body.collapsed .flyout { display: none; }
 .term .hexhead .off:hover { color: var(--accent); }
 .term .ruler .rdot { opacity: .55; }
 
-/* "…" next to the server port and its popup */
-.lblrow { display: flex; align-items: flex-end; justify-content: space-between; }
-.btn.tiny { padding: 0 6px; height: 18px; line-height: 16px; font-size: 11px; margin: 0 0 3px; }
-.btn.tiny.set { border-color: var(--accent); color: var(--accent); }
-.hostpop {
-  position: fixed; z-index: 45; width: 240px; padding: 8px 10px; background: var(--surface);
-  border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / .18);
-}
-.hostpop label { margin-top: 0; }
+/* ST-LINK server address and port in one row, the address a bit wider */
+.hostport { display: grid; grid-template-columns: 1.6fr 1fr; gap: 8px; }
 
 /* Version line at the bottom of the settings panel */
 .appver { margin-top: auto; padding: 2px 4px 0; font-size: 11px; color: var(--muted); text-align: right; }
