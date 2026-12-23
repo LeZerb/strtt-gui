@@ -1,14 +1,14 @@
 :root {
   --bg: #f3f4f6; --surface: #ffffff; --border: #d6d9de; --text: #1c1f24; --muted: #6a717c;
   --accent: #1f6fd1; --accent-text: #fff; --ok: #1e9e4a; --warn: #d08a00; --err: #d23b3b;
-  --term-bg: #fbfbfc; --tx: #1f6fd1; --hex: #b4561a; --log: #7b5ea7; --ts: #8a919c; --input: #fff;
+  --term-bg: #fbfbfc; --tx: #1f6fd1; --hex: #b4561a; --log: #7b5ea7; --ts: #8a919c; --input: #fff; --fill: #0b8a8a;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #17191d; --surface: #202328; --border: #343841; --text: #e3e6ea; --muted: #949ba6;
     --accent: #3d8bf0; --accent-text: #fff; --ok: #3cc46d; --warn: #e6a61e; --err: #f0605e;
-    --term-bg: #121418; --tx: #6eb0ff; --hex: #e0a060; --log: #b49be0; --ts: #6f7680; --input: #181a1e;
+    --term-bg: #121418; --tx: #6eb0ff; --hex: #e0a060; --log: #b49be0; --ts: #6f7680; --input: #181a1e; --fill: #3cc8c4;
     color-scheme: dark;
   }
 }
@@ -235,3 +235,15 @@ body.collapsed .flyout { display: none; }
 /* Version line at the bottom of the settings panel */
 .appver { margin-top: auto; padding: 2px 4px 0; font-size: 11px; color: var(--muted); text-align: right; }
 .appver span { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; user-select: text; }
+
+/* Hex send field: the input's own text is transparent, the layer behind it shows the same text with
+   the 0s the app filled in (a one-digit byte) in teal. Font, padding and border match the input. */
+.hexwrap { position: relative; min-width: 0; background: var(--input); border-radius: 5px; }
+.hexwrap input { position: relative; z-index: 1; display: block; background: transparent; color: transparent; caret-color: var(--text); }
+.hexwrap input::placeholder { color: var(--muted); }
+.hexwrap input::selection { color: transparent; background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.hexshade {
+  position: absolute; inset: 0; border: 1px solid transparent; padding: 5px 7px; font-size: 12.5px;
+  white-space: pre; overflow: hidden; color: var(--text); pointer-events: none; display: flex; align-items: center;
+}
+.hexshade .fill { color: var(--fill); }

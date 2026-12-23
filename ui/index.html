@@ -212,8 +212,12 @@
         <button id="btnSendText" class="btn pri" data-tip="Send the text plus the selected line ending.">Send</button>
       </div>
       <div class="row">
-        <input id="txHex" class="grow mono" placeholder="Hex: 01 A0 FF 3C  or  01A0FF3C  or  0x01,0xA0" spellcheck="false" autocomplete="off"
-          data-tip="Raw bytes to send in hex, with optional separators and 0x prefixes (Enter sends).">
+        <div class="hexwrap grow">
+          <div id="txHexShade" class="hexshade mono" aria-hidden="true"></div>
+          <input id="txHex" class="mono" placeholder="Hex: 01 A0 FF 3C  or  01, A0, FF" spellcheck="false" autocomplete="off"
+            autocapitalize="off" autocorrect="off"
+            data-tip="Raw bytes to send in hex (Enter sends). A digit fills the byte from the right (a = 0a, then a3); a space or comma starts the next byte. The 0s filled in are shown in teal.">
+        </div>
         <span id="hexInfo" class="hint"></span>
         <button id="btnSendHex" class="btn pri" data-tip="Send the hex bytes exactly as entered, without a line ending.">Send hex</button>
       </div>

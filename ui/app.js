@@ -638,7 +638,149 @@ $("txText").addEventListener("keydown", (e) => {
     e.preventDefault(); histPos = Math.min(history.length, histPos + 1); e.target.value = history[histPos] ?? "";
   }
 });
-$("txHex").addEventListener("input", updateHexInfo);
+// Hex send field. A byte fills from the right: "a" shows 0a, a further "3" makes it a3; a space or
+// comma ends the byte. Only 0-9, a-f, A-F, space and comma get in, one separator at a time, and a
+// comma is followed by a space. Separators are spaces until a comma is entered, then ", " everywhere
+// until the input starts anew. Deleting a whole byte also deletes the separator in front of it. The field works from the text changes ("input" events), not from
+// key presses, so on-screen keyboards that send whole words, pasting and autocomplete work too.
+//
+// `raw` is the field's text with a one-digit byte written as that one digit; the field shows it with
+// a leading 0 that the app filled in (drawn in teal by the layer behind the field). A digit typed
+// right after a one-digit byte completes it ("0a" + "3" = "a3").
+const hexInput = (() => {
+  const el = $("txHex");
+  let raw = "", shown = "";
+  const HEX = /[0-9a-f]/i;
+  const tokens = (r) => [...r.matchAll(/[0-9a-f]+/gi)].map((m) => ({ at: m.index, len: m[0].length }));
+  const show = (r) => r.replace(/(^|[^0-9a-f])([0-9a-f])(?![0-9a-f])/gi, "$10$2");
+  // positions: raw -> shown (one extra 0 in front of each one-digit byte that starts before `i`)
+  const toShown = (r, i) => i + tokens(r).filter((t) => t.len === 1 && t.at < i).length;
+  // shown -> raw (the added 0 maps to the start of its byte)
+  const toRaw = (r, d) => {
+    let pos = 0;
+    for (const t of tokens(r)) {
+      if (t.len !== 1) continue;
+      if (d <= t.at + pos) break;
+      if (d === t.at + pos + 1) return t.at; // just after the added 0
+      pos++;
+    }
+    return Math.min(d - pos, r.length);
+  };
+  // The field's separator style, ", " or " ": the separator typed last decides for the whole field
+  // (see apply)
+  let sep = " ";
+  // Clean up raw text and move the cursor along: bytes of at most two digits (a longer run is split
+  // into pairs from the left), every separator in the field's style
+  function normalize(r, cur) {
+    let out = "", c = -1;
+    for (const m of r.matchAll(/[0-9a-f]+|[^0-9a-f]+/gi)) {
+      const t = m[0], a = m.index, b = a + t.length;
+      if (cur === a && c < 0) c = out.length;
+      if (HEX.test(t[0])) {
+        for (let k = 0; k < t.length; k += 2) {
+          if (k) out += sep;
+          if (cur > a + k && cur <= Math.min(a + k + 2, b) && c < 0) c = out.length + (cur - a - k);
+          out += t.slice(k, k + 2);
+        }
+      } else {
+        if (!out) { if (cur > a && cur <= b && c < 0) c = 0; continue; } // no separator in front
+        out += sep;
+        if (cur > a && cur <= b && c < 0) c = out.length;
+      }
+    }
+    return { raw: out, cur: c < 0 ? out.length : c };
+  }
+  // Layer behind the (transparent) text of the field: the same text, with the filled-in 0s in teal
+  const shade = $("txHexShade");
+  function paint() {
+    shade.replaceChildren();
+    let last = 0;
+    for (const m of raw.matchAll(/(^|[^0-9a-f])([0-9a-f])(?![0-9a-f])/gi)) {
+      const at = toShown(raw, m.index + m[1].length);
+      shade.append(shown.slice(last, at));
+      const z = document.createElement("span");
+      z.className = "fill";
+      z.textContent = "0";
+      shade.append(z);
+      last = at + 1;
+    }
+    shade.append(shown.slice(last));
+    shade.scrollLeft = el.scrollLeft;
+  }
+  const follow = () => { shade.scrollLeft = el.scrollLeft; };
+  for (const ev of ["scroll", "select", "keyup", "pointerup", "focus", "blur"]) el.addEventListener(ev, follow);
+  document.addEventListener("selectionchange", () => { if (document.activeElement === el) follow(); });
+  function set(r, cur) {
+    raw = r;
+    shown = el.value = show(r);
+    const d = toShown(r, cur);
+    if (document.activeElement === el) el.setSelectionRange(d, d);
+    paint();
+    requestAnimationFrame(follow); // the field scrolls to the cursor after this
+  }
+  // On-screen keyboards often compose a whole word (the text is not final until it ends): leave the
+  // field alone meanwhile and apply the word as one change when it is done
+  let composing = false;
+  // the whole content selected when the change began (select all, then type or paste)
+  let replacingAll = false;
+  el.addEventListener("beforeinput", () => {
+    if (!composing) replacingAll = el.value !== "" && el.selectionStart === 0 && el.selectionEnd === el.value.length;
+  });
+  el.addEventListener("compositionstart", () => {
+    composing = true;
+    replacingAll = el.value !== "" && el.selectionStart === 0 && el.selectionEnd === el.value.length;
+  });
+  el.addEventListener("compositionend", (e) => { composing = false; apply(e); });
+  el.addEventListener("input", (e) => { if (!composing && !e.isComposing) apply(e); });
+  function apply(e) {
+    const now = el.value;
+    if (now === shown) return;
+    const all = replacingAll;
+    replacingAll = false;
+    // what changed, in the shown text: [p, oldEnd) was replaced by `ins`
+    let p = 0;
+    while (p < shown.length && p < now.length && shown[p] === now[p]) p++;
+    let s = 0;
+    while (s < shown.length - p && s < now.length - p && shown[shown.length - 1 - s] === now[now.length - 1 - s]) s++;
+    const rp = toRaw(raw, p), re = toRaw(raw, shown.length - s);
+    const ins = now.slice(p, now.length - s).replace(/0x/gi, "").replace(/[^0-9a-f ,]/gi, "");
+    let r = raw.slice(0, rp) + ins + raw.slice(re), cur = rp + ins.length;
+    // Deleting a filled-in 0 (Delete in front of it, Backspace after it) deletes its one-digit byte
+    let gone = raw.slice(rp, re);
+    if (!ins && rp === re && now.length < shown.length && HEX.test(raw[rp] || "")) {
+      gone = raw[rp];
+      r = raw.slice(0, rp) + raw.slice(rp + 1);
+      cur = rp;
+    }
+    // Deleting (part of) a separator between two bytes: bytes always stay separated, so the
+    // separator stays and the cursor moves over it
+    // Spaces by default; once a comma is typed or pasted, every separator is ", " and stays so (a
+    // typed space gives ", " too) until the input starts anew: the whole content replaced at once
+    // (then the new text decides) or the field emptied
+    if (all && now !== "") sep = now.includes(",") ? ", " : " ";
+    else if (ins.includes(",")) sep = ", ";
+    if (!ins && gone && /^[ ,]+$/.test(gone)) {
+      const left = raw.slice(0, rp).replace(/[ ,]+$/, ""), right = raw.slice(re).replace(/^[ ,]+/, "");
+      if (left && !right) { r = left; cur = left.length; } // a separator at the end just goes
+      else if (left && right) {
+        r = left + " " + right;
+        cur = e.inputType === "deleteContentForward" ? left.length + 1 : left.length;
+      }
+    }
+    // Deleting a whole byte at the end takes the separator in front of it along ("a3 0b" -> "a3",
+    // "a3, 0b" -> "a3"): only a separator just typed stays, so the next byte can be started. (In the
+    // middle, the two separators left around the gap become one in normalize.)
+    if (!ins && /[0-9a-f]/i.test(gone) && tokens(r).length < tokens(raw).length && /^[ ,]*$/.test(r.slice(cur))) {
+      r = r.replace(/[ ,]+$/, "");
+      cur = Math.min(cur, r.length);
+    }
+    if (!/[0-9a-f]/i.test(r)) sep = " "; // emptied: starts anew
+    const n = normalize(r, cur);
+    set(n.raw, n.cur);
+    updateHexInfo();
+  }
+  return { reset: () => { raw = shown = el.value; sep = raw.includes(",") ? ", " : " "; paint(); } };
+})();
 $("txHex").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); if (connState === "connected") sendHex(); }
 });

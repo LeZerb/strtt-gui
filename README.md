@@ -103,7 +103,11 @@ separate worker process), and the probe list and info card stay empty.
   Linux: `~/.config/strtt-gui/`) and restored on start. A chosen ST-LINK follows the probe: while it is attached it is selected in the list,
   when it disappears its serial becomes the manual serial number, and it is selected again when it comes back
   (the list is checked every 2.5 s).
-- Sending: text field (Enter, ↑/↓ history, selectable line ending) and hex field (`01 A0 FF`, `01A0FF`, `0x01,0xA0`).
+- Sending: text field (Enter, ↑/↓ history, selectable line ending) and hex field: a digit fills the byte from the right (`a` shows `0a`, then `3` makes it `a3`),
+  a space or comma starts the next byte, and the 0s filled in are shown in teal. Only hex digits, space and comma can
+  be entered; separators are spaces until a comma is entered, then `, ` everywhere (a typed space too) until the
+  field is emptied or its whole content replaced, and deleting a byte also deletes the separator in front of it.
+  Pasted text is cleaned up the same way (`0x01,0xA0` becomes `01, A0`, `01A0FF` becomes `01 A0 FF`).
   Sent data is shown like received data (same layout, blue). Non-printable bytes appear as a one-character box with
   their two hex digits inside (hover for the value).
   All bytes 0x00–0xFF can be sent.
