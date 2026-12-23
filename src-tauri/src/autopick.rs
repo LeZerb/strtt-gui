@@ -41,7 +41,8 @@ fn cmd(s: &mut TcpStream, out: &[u8], resp: usize, status: bool) -> std::io::Res
     s.write_all(out)?;
     let mut r = vec![0u8; resp];
     s.read_exact(&mut r)?;
-    if status && u32::from_le_bytes([r[0], r[1], r[2], r[3]]) != 0 {
+    // (the ST-LINK server's "OK" status is 1)
+    if status && u32::from_le_bytes([r[0], r[1], r[2], r[3]]) != 1 {
         return Err(std::io::Error::other("server status error"));
     }
     Ok(r)

@@ -39,6 +39,7 @@
 #else
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
+#include <sys/select.h>
 #endif
 
 #include "helper_bits.h"
@@ -972,6 +973,102 @@ static int stlink_usb_usb_xfer_noerrcheck(void *handle, const uint8_t *buf, int 
 	return ERROR_OK;
 }
 
+/* strtt-gui: address of the ST-LINK server (IPv4, resolved by the GUI); upstream always used 127.0.0.1 */
+static char strtt_tcp_host[64] = "127.0.0.1";
+/* strtt-gui: the socket calls below must not block for long. Upstream's connect() blocks for minutes
+ * when the address does not answer at all (e.g. a firewall drops the packets), and recv() blocks
+ * for ever when the server accepts but does not answer. Both now wait at most STRTT_TCP_WAIT_MS,
+ * in 100 ms steps, and end at once when strtt_tcp_abort(1) is called (Disconnect in the GUI). */
+#define STRTT_TCP_WAIT_MS 3000
+static volatile int strtt_tcp_abort_flag;
+void strtt_tcp_abort(int on)
+{
+	strtt_tcp_abort_flag = on;
+}
+
+/* 1: fd is ready (readable, or writable with `for_write`), 0: timeout or aborted, -1: error */
+static int strtt_wait_fd(int fd, bool for_write, int timeout_ms)
+{
+	const int64_t end = timeval_ms() + timeout_ms;
+	while (!strtt_tcp_abort_flag)
+	{
+		int64_t left = end - timeval_ms();
+		if (left <= 0)
+			return 0;
+		if (left > 100)
+			left = 100;
+		fd_set set;
+		FD_ZERO(&set);
+		FD_SET(fd, &set);
+		struct timeval tv = { 0, (long)left * 1000 };
+		int r = select(fd + 1, for_write ? NULL : &set, for_write ? &set : NULL, NULL, &tv);
+		if (r > 0)
+			return 1;
+		if (r < 0 && errno != EINTR)
+			return -1;
+	}
+	return 0;
+}
+
+static int strtt_set_nonblocking(int fd, bool on)
+{
+#ifdef _WIN32
+	u_long mode = on ? 1 : 0;
+	return ioctlsocket(fd, FIONBIO, &mode) == 0 ? 0 : -1;
+#else
+	int fl = fcntl(fd, F_GETFL);
+	if (fl < 0)
+		return -1;
+	return fcntl(fd, F_SETFL, on ? (fl | O_NONBLOCK) : (fl & ~O_NONBLOCK));
+#endif
+}
+
+/* connect() that gives up after STRTT_TCP_WAIT_MS or on abort. 0 = connected */
+static int strtt_connect(int fd, const struct sockaddr *addr, int len)
+{
+	if (strtt_set_nonblocking(fd, true) != 0)
+		return connect(fd, addr, len) == 0 ? 0 : -1;
+	int r = connect(fd, addr, len);
+	if (r != 0)
+	{
+#ifdef _WIN32
+		bool pending = WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+		bool pending = errno == EINPROGRESS;
+#endif
+		if (!pending)
+		{
+			LOG_ERROR("cannot connect to the ST-LINK server at %s, errno: %s", strtt_tcp_host, strerror(errno));
+			return -1;
+		}
+		int w = strtt_wait_fd(fd, true, STRTT_TCP_WAIT_MS);
+		if (w <= 0)
+		{
+			if (strtt_tcp_abort_flag)
+				LOG_INFO("connecting to the ST-LINK server stopped");
+			else if (w == 0)
+				LOG_ERROR("no answer from the ST-LINK server at %s within %d s (is the address right, and does a firewall let it through?)",
+						  strtt_tcp_host, STRTT_TCP_WAIT_MS / 1000);
+			else
+				LOG_ERROR("cannot connect to the ST-LINK server at %s", strtt_tcp_host);
+			return -1;
+		}
+		int err = 0;
+#ifdef _WIN32
+		int elen = sizeof(err);
+#else
+		socklen_t elen = sizeof(err);
+#endif
+		if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (void *)&err, &elen) != 0 || err != 0)
+		{
+			LOG_ERROR("cannot connect to the ST-LINK server at %s: %s", strtt_tcp_host,
+					  err ? strerror(err) : "error");
+			return -1;
+		}
+	}
+	return strtt_set_nonblocking(fd, false) == 0 ? 0 : -1;
+}
+
 static int stlink_tcp_send_cmd(void *handle, int send_size, int recv_size, bool check_tcp_status)
 {
 	struct stlink_usb_handle_s *h = handle;
@@ -1007,6 +1104,19 @@ static int stlink_tcp_send_cmd(void *handle, int send_size, int recv_size, bool 
 		}
 
 		keep_alive();
+
+		/* strtt-gui: don't block in recv() for ever (see strtt_wait_fd) */
+		int ready = strtt_wait_fd(h->tcp_backend_priv.fd, false, STRTT_TCP_WAIT_MS);
+		if (ready <= 0)
+		{
+			LOG_DEBUG("received size %d (expected %d)", recv_size - remaining_bytes, recv_size);
+			if (strtt_tcp_abort_flag)
+				LOG_INFO("waiting for the ST-LINK server stopped");
+			else if (ready == 0)
+				LOG_ERROR("the ST-LINK server did not answer within %d s", STRTT_TCP_WAIT_MS / 1000);
+			retval = ready == 0 ? ERROR_TIMEOUT_REACHED : ERROR_FAIL;
+			break;
+		}
 
 		int received = recv(h->tcp_backend_priv.fd, (void *)recv_buf, remaining_bytes, 0);
 
@@ -3909,8 +4019,6 @@ static int stlink_usb_usb_open(void *handle, struct hl_interface_param_s *param)
 }
 
 /** */
-/* strtt-gui: address of the ST-LINK server (IPv4, resolved by the GUI); upstream always used 127.0.0.1 */
-static char strtt_tcp_host[64] = "127.0.0.1";
 void strtt_set_tcp_host(const char *host)
 {
 	if (!host || !*host)
@@ -4015,11 +4123,9 @@ static int stlink_tcp_open(void *handle, struct hl_interface_param_s *param)
 		return ERROR_FAIL;
 	}
 
-	if (connect(h->tcp_backend_priv.fd, (const struct sockaddr *)&serv, sizeof(serv)) == -1)
-	{
-		LOG_ERROR("cannot connect to stlink server, errno: %s", strerror(errno));
+	/* strtt-gui: with a time limit, and Disconnect can stop it */
+	if (strtt_connect(h->tcp_backend_priv.fd, (const struct sockaddr *)&serv, sizeof(serv)) != 0)
 		return ERROR_FAIL;
-	}
 
 	// PH Put the socket in non-blocking mode:
 	// if (fcntl(h->tcp_backend_priv.fd, F_SETFL, fcntl(h->tcp_backend_priv.fd, F_GETFL) | O_NONBLOCK) < 0)

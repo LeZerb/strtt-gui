@@ -61,6 +61,17 @@ async function loadSettings() {
   }
   // settings version 2: shared connection (ST-LINK server) is the new default, applied once
   if ((s.ver || 1) < 2) { s.tcp = true; s.ver = 2; }
+  let android = false;
+  try { android = (await invoke("platform")) === "android"; } catch (_) {}
+  // On Android the app always goes through stlink-forward on the PC, which listens on 17184 (the
+  // ST-LINK server on the PC itself keeps 7184). Settings version 3: a saved 7184 moves to 17184
+  // once, so a port set by hand later stays.
+  if (android) {
+    defaultPort = 17184;
+    $("tcpPort").value = String(defaultPort);
+    if ((s.ver || 1) < 3 && (s.tcpPort === undefined || String(s.tcpPort) === "7184")) s.tcpPort = String(defaultPort);
+  }
+  s.ver = 3;
   for (const el of fields) {
     const v = s[el.dataset.key];
     if (v === undefined || (v === "" && el.tagName === "SELECT")) continue;
@@ -68,23 +79,23 @@ async function loadSettings() {
   }
   if (s.collapsed) document.body.classList.add("collapsed");
   // Android has no USB access to the ST-LINK: only the ST-LINK server connection is possible
-  try {
-    if ((await invoke("platform")) === "android") {
-      const tcp = $("tcp");
-      tcp.checked = true;
-      tcp.disabled = true;
-      tcp.closest("label").dataset.tip =
-        "On Android only the ST-LINK server connection is available. Set the server address to the PC running the ST-LINK server.";
-    }
-  } catch (_) {}
+  if (android) {
+    const tcp = $("tcp");
+    tcp.checked = true;
+    tcp.disabled = true;
+    tcp.closest("label").dataset.tip =
+      "On Android only the ST-LINK server connection is available. Set the server address to the PC running stlink-forward.";
+    $("tcpPort").dataset.tip = "Port of stlink-forward on the PC (default 17184).";
+  }
   return s;
 }
 let settingsReady = false; // don't overwrite the file before it was read
+let defaultPort = 7184; // ST-LINK server port (17184 on Android: stlink-forward, see loadSettings)
 let saveTimer = null;
 let saveErrShown = false;
 function saveSettings() {
   if (!settingsReady) return;
-  const s = { ver: 2, collapsed: document.body.classList.contains("collapsed"), probe: ddValue };
+  const s = { ver: 3, collapsed: document.body.classList.contains("collapsed"), probe: ddValue };
   for (const el of fields) s[el.dataset.key] = el.type === "checkbox" ? el.checked : el.value;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
@@ -490,7 +501,7 @@ function buildCfg() {
   return {
     serial: selectedSerial(),
     tcp: $("tcp").checked,
-    tcpPort: parseInt($("tcpPort").value, 10) || 7184,
+    tcpPort: parseInt($("tcpPort").value, 10) || defaultPort,
     tcpHost: $("tcpHost").value.trim() || "127.0.0.1",
     ap: parseInt($("ap").value, 10) || 0,
     ramStart: parseNum($("ramstart").value) >>> 0,
@@ -959,7 +970,7 @@ async function showAutoPick(it) {
   const sub = it.querySelector(".sub") || it.appendChild(Object.assign(document.createElement("span"), { className: "sub" }));
   sub.textContent = "Checking which ST-LINK would be used …";
   let r;
-  try { r = await invoke("auto_pick", { tcp: $("tcp").checked, tcpHost: $("tcpHost").value.trim() || "127.0.0.1", tcpPort: +$("tcpPort").value || 7184 }); }
+  try { r = await invoke("auto_pick", { tcp: $("tcp").checked, tcpHost: $("tcpHost").value.trim() || "127.0.0.1", tcpPort: +$("tcpPort").value || defaultPort }); }
   catch (err) { r = { serial: "", used: false, note: String(err) }; }
   if (seq !== autoSeq || !it.isConnected) return;
   clearAutoPick(false);

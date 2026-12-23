@@ -113,6 +113,7 @@ pub fn run(mut input: impl BufRead + Send + 'static, out: impl Write + Send + 's
         None => return 2,
     };
     *OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(out));
+    core::tcp_abort(false);
 
     let stop = Arc::new(AtomicBool::new(false));
     let tx = Arc::new(Mutex::new(VecDeque::<u8>::new()));
@@ -123,7 +124,12 @@ pub fn run(mut input: impl BufRead + Send + 'static, out: impl Write + Send + 's
                 let Ok(line) = line else { break };
                 match serde_json::from_str::<Command>(&line) {
                     Ok(Command::Tx { bytes }) => tx.lock().unwrap().extend(bytes),
-                    Ok(Command::Stop) => break,
+                    Ok(Command::Stop) => {
+                        // also ends a wait for the ST-LINK server at once (on Android the worker
+                        // is a thread that cannot be killed)
+                        core::tcp_abort(true);
+                        break;
+                    }
                     Err(_) => {}
                 }
             }
@@ -164,6 +170,9 @@ fn run_once(cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<VecDeque<u8>>) ->
         }
     }
     if let Err(e) = rtt.open(cfg.tcp, cfg.tcp_port) {
+        if stop.load(Ordering::SeqCst) {
+            return (false, None); // Disconnect broke it off
+        }
         return (false, Some(format!("could not open the ST-LINK ({})", core::err_text(e))));
     }
     if stop.load(Ordering::SeqCst) {

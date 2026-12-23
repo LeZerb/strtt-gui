@@ -95,7 +95,8 @@ separate worker process), and the probe list and info card stay empty.
   the settings.
   The list shows nickname, otherwise the volume label, otherwise the model note (e.g. “no mass storage”).
 - **Connection**: via the ST-LINK server by default (shared with the IDE; server address, default
-  127.0.0.1, and port, default 7184, shown only for this option), or USB directly, access port
+  127.0.0.1, and port, default 7184, on Android 17184 for stlink-forward, shown only for this option; a server that
+  doesn't answer is given up after 3 s, and Disconnect stops a connection attempt at once), or USB directly, access port
   (e.g. 1 for STM32H7/H5), poll interval.
 - **RTT search**: RAM start address and search range in KB.
 - **Channels**: which up channel is shown (or all) and which down channel data is sent to.

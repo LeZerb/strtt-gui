@@ -11,6 +11,7 @@ extern "C" {
     fn strtt_set_debug_level(level: c_int);
     fn strtt_set_serial(serial: *const c_char);
     fn strtt_set_tcp_host(host: *const c_char);
+    fn strtt_tcp_abort(on: c_int);
     fn strtt_create(ram_start: u32, ap: u8) -> *mut c_void;
     fn strtt_destroy(h: *mut c_void);
     fn strtt_open(h: *mut c_void, use_tcp: c_int, tcp_port: u16) -> c_int;
@@ -27,6 +28,12 @@ pub fn set_debug_level(level: i32) {
 pub fn set_tcp_host(ip: &str) {
     let s = CString::new(ip.trim()).unwrap_or_default();
     unsafe { strtt_set_tcp_host(s.as_ptr()) }
+}
+
+/// Break off a connection attempt or a wait for the ST-LINK server's answer (Disconnect), or
+/// allow them again (a new attempt)
+pub fn tcp_abort(on: bool) {
+    unsafe { strtt_tcp_abort(on as c_int) }
 }
 
 /// Host name or address -> IPv4 address text (the core only speaks IPv4)
