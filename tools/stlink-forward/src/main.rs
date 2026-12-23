@@ -27,7 +27,7 @@ fn main() -> eframe::Result {
             .with_title("ST-LINK server forwarder")
             // Not resizable: the window sizes itself to its content (see fit_window), this is only
             // the size of the first frame
-            .with_inner_size([470.0, 330.0])
+            .with_inner_size([530.0, 320.0])
             .with_resizable(false),
         ..Default::default()
     };
@@ -54,16 +54,45 @@ fn fonts() -> egui::FontDefinitions {
     fonts
 }
 
-/// A listen address choice: IP and a label for the drop-down
+/// A listen address choice, shown as "description (IP)"
 #[derive(Clone, PartialEq)]
 struct Iface {
     ip: IpAddr,
-    /// adapter name ("" for all interfaces)
+    /// adapter name ("" for all interfaces and this PC only)
     name: String,
     /// Some("Ethernet" / "Wi-Fi") for a connected physical adapter, None for virtual ones (VPN, Hyper-V,
     /// WSL, VirtualBox, ...) and "all interfaces"
     kind: Option<&'static str>,
-    label: String,
+    /// what it is, e.g. "All interfaces", "WLAN, Wi-Fi"
+    desc: String,
+}
+
+impl Iface {
+    /// The complete text (tooltip)
+    fn label(&self) -> String {
+        format!("{} ({})", self.desc, self.ip)
+    }
+
+    /// The text for `width`: a description that is too long ends in "…", the IP always stays whole
+    fn label_fitting(&self, ui: &egui::Ui, width: f32) -> String {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let fits = |t: &str| {
+            ui.painter().layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::WHITE).size().x <= width
+        };
+        let full = self.label();
+        if fits(&full) {
+            return full;
+        }
+        let mut desc: Vec<char> = self.desc.chars().collect();
+        loop {
+            desc.pop();
+            let cut: String = desc.iter().collect();
+            let text = format!("{}\u{2026} ({})", cut.trim_end_matches([' ', ',']), self.ip);
+            if desc.is_empty() || fits(&text) {
+                return text;
+            }
+        }
+    }
 }
 
 /// "Ethernet" or "Wi-Fi" if the adapter is real, connected hardware of that kind
@@ -98,27 +127,39 @@ fn physical_kind(i: &if_addrs::Interface) -> Option<&'static str> {
     Some(if base.join("wireless").exists() || base.join("phy80211").exists() { "Wi-Fi" } else { "Ethernet" })
 }
 
-/// "All interfaces" first, then connected physical adapters (Ethernet before Wi-Fi), then the others
+/// "All interfaces" and "This PC only" first, then connected physical adapters (Ethernet before
+/// Wi-Fi), then the others
 fn interfaces() -> Vec<Iface> {
-    let mut out = vec![Iface {
-        ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    let fixed = |ip: Ipv4Addr, what: &str| Iface {
+        ip: IpAddr::V4(ip),
         name: String::new(),
         kind: None,
-        label: "All interfaces (0.0.0.0)".into(),
-    }];
+        desc: what.to_owned(),
+    };
+    let mut out = vec![
+        fixed(Ipv4Addr::UNSPECIFIED, "All interfaces"),
+        // not reachable from the network, to try things on the PC itself
+        fixed(Ipv4Addr::LOCALHOST, "This PC only"),
+    ];
     let mut list: Vec<_> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter(|i| i.ip().is_ipv4() && !i.is_loopback() && i.is_oper_up())
         .map(|i| {
             let kind = physical_kind(&i);
-            let label = match kind {
-                Some(k) => format!("{} ({}, {k})", i.ip(), i.name),
-                None => format!("{} ({}, virtual)", i.ip(), i.name),
+            // (an adapter is often called "Ethernet" itself: not "Ethernet, Ethernet")
+            let desc = match kind.unwrap_or("virtual") {
+                k if i.name.to_lowercase().contains(&k.to_lowercase()) => i.name.clone(),
+                k => format!("{}, {k}", i.name),
             };
-            Iface { ip: i.ip(), name: i.name, kind, label }
+            Iface { ip: i.ip(), name: i.name, kind, desc }
         })
         .collect();
+    // For tests: STLINK_FORWARD_SIM_IFACES="name=ip;name=ip" adds virtual adapters
+    #[cfg(feature = "sim")]
+    for (name, ip) in std::env::var("STLINK_FORWARD_SIM_IFACES").unwrap_or_default().split(';').filter_map(|e| e.split_once('=')) {
+        list.push(Iface { ip: ip.parse().unwrap(), name: name.into(), kind: None, desc: format!("{name}, virtual") });
+    }
     let rank = |i: &Iface| match i.kind {
         Some("Ethernet") => 0,
         Some(_) => 1,
@@ -130,13 +171,13 @@ fn interfaces() -> Vec<Iface> {
 }
 
 /// Default when nothing (usable) was saved: the first connected physical adapter, else the first
-/// other address; "all interfaces" only if there is nothing else (it may also clash with the
-/// ST-LINK server's own port)
+/// adapter; "all interfaces" only if there is nothing else, and never "this PC only"
 fn default_iface(ifaces: &[Iface]) -> usize {
     ifaces
         .iter()
         .position(|f| f.kind.is_some())
-        .unwrap_or(if ifaces.len() > 1 { 1 } else { 0 })
+        .or_else(|| ifaces.iter().position(|f| !f.ip.is_unspecified() && !f.ip.is_loopback()))
+        .unwrap_or(0)
 }
 
 struct App {
@@ -168,7 +209,7 @@ const STATUS_SIZE: f32 = 15.0;
 /// Start and Stop have the same width, so the button doesn't move
 const START_STOP_WIDTH: f32 = 60.0;
 /// Width of the interface drop-down
-const COMBO_WIDTH: f32 = 240.0;
+const COMBO_WIDTH: f32 = 310.0;
 
 impl App {
     fn new() -> Self {
@@ -212,7 +253,7 @@ impl App {
                 hub.watch(); // and again whenever an ST-LINK is plugged in or unplugged
                 hub
             },
-            row_width: 380.0,
+            row_width: 450.0,
         }
     }
 
@@ -364,26 +405,30 @@ impl eframe::App for App {
                 ui.add_enabled(!running, egui::Label::new("Listen on interface"));
                 let row = ui.add_enabled_ui(!running, |ui| {
                     ui.horizontal(|ui| {
-                        let full = self.ifaces[self.iface].label.clone();
-                        // Long adapter names end in "…" instead of widening the window: the combo box
-                        // only truncates to the space it is given, so give it a fixed width
+                        let full = self.ifaces[self.iface].label();
+                        // Long descriptions are shortened (see label_fitting) instead of widening the
+                        // window: the combo box gets a fixed width, its text what padding and arrow leave
+                        let sp = ui.spacing();
+                        let text_w = COMBO_WIDTH - 2.0 * sp.button_padding.x - sp.icon_width - sp.icon_spacing - 1.0;
+                        let shown = self.ifaces[self.iface].label_fitting(ui, text_w);
                         let size = egui::vec2(COMBO_WIDTH, ui.spacing().interact_size.y);
                         ui.allocate_ui(size, |ui| {
                             egui::ComboBox::from_id_salt("iface")
                                 .width(COMBO_WIDTH)
                                 .truncate()
-                                .selected_text(full.clone())
+                                .selected_text(shown)
                                 .show_ui(ui, |ui| {
                                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                                    let w = ui.available_width() - 2.0 * ui.spacing().button_padding.x - 1.0;
                                     for (i, f) in self.ifaces.iter().enumerate() {
-                                        ui.selectable_value(&mut self.iface, i, f.label.clone())
-                                            .on_hover_text(f.label.clone());
+                                        ui.selectable_value(&mut self.iface, i, f.label_fitting(ui, w))
+                                            .on_hover_text(f.label());
                                     }
                                 })
                                 .response
                                 .on_hover_text(full);
                         });
-                        if refresh_button(ui, "Read the network adapters again (only while stopped)").clicked() {
+                        if refresh_button(ui, "Refresh list of network adapters").clicked() {
                             let current = self.ifaces[self.iface].clone();
                             self.ifaces = interfaces();
                             self.iface = self.ifaces.iter().position(|f| *f == current).unwrap_or(0);
@@ -428,7 +473,7 @@ impl eframe::App for App {
                     start_stop = ui
                         .add_enabled(!stopping, egui::Button::new(text).min_size(egui::vec2(START_STOP_WIDTH, h)))
                         .clicked();
-                    if refresh_button(ui, "Look for ST-LINKs again (on USB, and at the ST-LINK server while started)").clicked() {
+                    if refresh_button(ui, "Look for ST-LINKs again").clicked() {
                         rescan = true;
                     }
                 });

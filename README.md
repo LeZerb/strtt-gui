@@ -56,7 +56,7 @@ is plugged into that PC, and the app reaches it over the network:
 
 1. ST's ST-LINK server only listens on the PC itself (127.0.0.1), so the PC has to offer the probes to the network.
    On Windows the easiest way is `stlink-forward.exe` (in the Windows zip and as its own release file): check the
-   network interface (it preselects a connected Ethernet or Wi-Fi adapter), keep the ports (the app connects to the
+   network interface (it preselects a connected Ethernet or Wi-Fi adapter; "This PC only (127.0.0.1)" is for trying it on the PC itself), keep the ports (the app connects to the
    listen port 17184, the ST-LINK server has 7184; the listen port follows the server port + 10000 unless it is set
    by hand, and the two must differ), click Start; it
    shows the bytes going up and down while it runs. It answers the app like an ST-LINK server and uses each probe
