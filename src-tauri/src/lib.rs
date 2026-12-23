@@ -23,6 +23,8 @@ struct StatusEvent {
     state: &'static str, // connecting | connected | waiting | disconnected
     attempt: u32,
     message: String,
+    /// the ST-LINK in use (state "connected")
+    serial: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -69,7 +71,7 @@ fn log(app: &AppHandle, level: &str, text: impl Into<String>) {
 }
 
 fn status(app: &AppHandle, state: &'static str, attempt: u32, message: impl Into<String>) {
-    let _ = app.emit("rtt-status", StatusEvent { state, attempt, message: message.into() });
+    let _ = app.emit("rtt-status", StatusEvent { state, attempt, message: message.into(), serial: String::new() });
 }
 
 fn sleep_interruptible(stop: &AtomicBool, ms: u64) {
@@ -176,10 +178,10 @@ fn run_attempt(app: &AppHandle, cfg: &ConnectConfig, stop: &AtomicBool, link: &A
         for line in BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
             match serde_json::from_str::<Event>(&line) {
-                Ok(Event::Connected) => {
+                Ok(Event::Connected { serial }) => {
                     was_connected = true;
                     link.lock().unwrap().connected = true;
-                    status(&app_r, "connected", 0, "Connected");
+                    let _ = app_r.emit("rtt-status", StatusEvent { state: "connected", attempt: 0, message: "Connected".into(), serial });
                     log(&app_r, "info", "Connected.");
                 }
                 Ok(Event::Log { level, text }) => log(&app_r, &level, text),
@@ -444,8 +446,13 @@ async fn auto_pick(tcp: bool, tcp_host: String, tcp_port: u16) -> Result<autopic
 }
 
 #[tauri::command]
-async fn list_stlinks() -> Result<Vec<stlink::StLinkInfo>, String> {
-    tauri::async_runtime::spawn_blocking(stlink::list).await.map_err(|e| e.to_string())
+async fn list_stlinks(tcp: Option<bool>, tcp_host: Option<String>, tcp_port: Option<u16>) -> Result<Vec<stlink::StLinkInfo>, String> {
+    let (host, port) = (tcp_host.unwrap_or_else(|| "127.0.0.1".into()), tcp_port.unwrap_or(7184));
+    tauri::async_runtime::spawn_blocking(move || {
+        if tcp.unwrap_or(false) { stlink::list_server(&host, port) } else { Ok(stlink::list()) }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

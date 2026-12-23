@@ -127,6 +127,7 @@ input.invalid { border-color: var(--err); }
 .dd-item:hover, .dd-item.hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .dd-item.sel { font-weight: 600; }
 .dd-item .sub { display: block; font-size: 11px; color: var(--muted); font-weight: 400; font-family: "Cascadia Mono", Consolas, monospace; }
+.dd-item[data-serial="auto"] .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* never changes its height */
 .dd-item .nick { color: var(--accent); font-weight: 600; }
 .dd-item.autopick { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .dd-item.muted { color: var(--muted); }

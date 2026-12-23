@@ -4062,6 +4062,8 @@ void strtt_set_tcp_host(const char *host)
 	strtt_tcp_host[sizeof(strtt_tcp_host) - 1] = '\0';
 }
 
+void strtt_set_opened_serial(const char *serial); /* libusb_helper.c */
+
 static int stlink_tcp_open(void *handle, struct hl_interface_param_s *param)
 {
 	struct stlink_usb_handle_s *h = handle;
@@ -4316,6 +4318,7 @@ static int stlink_tcp_open(void *handle, struct hl_interface_param_s *param)
 	}
 
 	LOG_DEBUG("transport: vid: 0x%04x pid: 0x%04x serial: %s", h->vid, h->pid, serial);
+	strtt_set_opened_serial(serial); /* strtt-gui */
 
 	/* now let's open the stlink */
 	h->tcp_backend_priv.send_buf[0] = STLINK_TCP_CMD_OPEN_DEV;

@@ -444,3 +444,45 @@ fn demo() -> Vec<StLinkInfo> {
         mk("0029003F3532510C33333430", "STLINK-V3SET / V3MINI", "374F", "NUCLEO-H563ZI", "COM7", "F:", "V3J15M7"),
     ]
 }
+
+/// The probes the ST-LINK server (or stlink-forward) offers: what a connection through it can use.
+/// A probe on this PC's USB too keeps the details read from there (not on Android: no USB).
+pub fn list_server(host: &str, port: u16) -> Result<Vec<StLinkInfo>, String> {
+    let local = if cfg!(target_os = "android") { vec![] } else { list() };
+    let srv = match crate::autopick::server_list(host, port) {
+        Ok(l) => l,
+        Err(e) if cfg!(target_os = "android") => return Err(e),
+        // the ST-LINK server isn't running (yet): show what is on this PC's USB
+        Err(_) => return Ok(local),
+    };
+    let at = format!("{host}:{port}");
+    Ok(srv
+        .into_iter()
+        .map(|p| {
+            let state = if p.used { "in use by another program" } else { "free" };
+            match local.iter().find(|l| l.serial.eq_ignore_ascii_case(&p.serial)) {
+                Some(l) => {
+                    let mut l = l.clone();
+                    l.details.push(("ST-LINK server".into(), at.clone()));
+                    l.details.push(("State at the server".into(), state.into()));
+                    l
+                }
+                None => {
+                    let model = model_for_pid(p.pid).unwrap_or("ST-LINK").to_string();
+                    StLinkInfo {
+                        serial: p.serial.clone(),
+                        model: model.clone(),
+                        hint: if p.used { "in use".into() } else { String::new() },
+                        details: vec![
+                            ("Model".into(), model),
+                            ("Serial number".into(), p.serial),
+                            ("USB VID:PID".into(), format!("{:04X}:{:04X}", p.vid, p.pid)),
+                            ("ST-LINK server".into(), at.clone()),
+                            ("State at the server".into(), state.into()),
+                        ],
+                    }
+                }
+            }
+        })
+        .collect())
+}

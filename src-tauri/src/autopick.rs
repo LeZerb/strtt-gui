@@ -31,7 +31,7 @@ fn usb() -> AutoPick {
     let mut buf = [0 as std::os::raw::c_char; 128];
     let ok = unsafe { strtt_usb_first_serial(buf.as_mut_ptr(), buf.len() as _) };
     if ok == 0 {
-        return AutoPick { note: "No free ST-LINK found on USB.".into(), ..Default::default() };
+        return AutoPick { note: "No free ST-LINK on USB".into(), ..Default::default() };
     }
     let s = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().trim().to_string();
     AutoPick { serial: s, ..Default::default() }
@@ -48,17 +48,28 @@ fn cmd(s: &mut TcpStream, out: &[u8], resp: usize, status: bool) -> std::io::Res
     Ok(r)
 }
 
-fn server(host: &str, port: u16) -> AutoPick {
-    let run = || -> std::io::Result<AutoPick> {
+/// A probe in the ST-LINK server's list (also stlink-forward's)
+pub struct ServerProbe {
+    pub serial: String,
+    pub vid: u16,
+    pub pid: u16,
+    /// in exclusive use by another client
+    pub used: bool,
+}
+
+/// The ST-LINK server's probe list, in its order (only known ST-LINK models)
+pub fn server_list(host: &str, port: u16) -> Result<Vec<ServerProbe>, String> {
+    let run = || -> std::io::Result<Vec<ServerProbe>> {
         let ip = crate::core::resolve_host(host, port).map_err(std::io::Error::other)?;
         let addr = SocketAddr::new(ip.parse().map_err(std::io::Error::other)?, port);
-        let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(400))?;
-        s.set_read_timeout(Some(Duration::from_secs(1)))?;
+        let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(1500))?;
+        s.set_read_timeout(Some(Duration::from_secs(2)))?;
         s.set_nodelay(true)?;
         cmd(&mut s, &[0x06, 1, 0, 0], 16, false)?; // server version
         cmd(&mut s, &[0x00, 0], 4, true)?; // refresh device list (keep it)
         let n = cmd(&mut s, &[0x01], 4, false)?;
         let n = u32::from_le_bytes([n[0], n[1], n[2], n[3]]).min(255);
+        let mut out = vec![];
         for i in 0..n {
             let mut q = [0u8; 8];
             q[0] = 0x02;
@@ -73,14 +84,21 @@ fn server(host: &str, port: u16) -> AutoPick {
             let raw = &r[8..40];
             let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
             let serial = String::from_utf8_lossy(&raw[..end]).trim().to_string();
-            return Ok(AutoPick { serial, used: r[44] != 0, note: String::new() });
+            out.push(ServerProbe { serial, vid, pid, used: r[44] != 0 });
         }
-        Ok(AutoPick { note: "The ST-LINK server sees no ST-LINK.".into(), ..Default::default() })
+        Ok(out)
     };
-    run().unwrap_or_else(|_| AutoPick {
-        note: format!("ST-LINK server not reachable at {host}:{port}."),
-        ..Default::default()
-    })
+    run().map_err(|e| format!("ST-LINK server at {host}:{port}: {e}"))
+}
+
+fn server(host: &str, port: u16) -> AutoPick {
+    match server_list(host, port) {
+        Ok(l) => match l.into_iter().next() {
+            Some(p) => AutoPick { serial: p.serial, used: p.used, note: String::new() },
+            None => AutoPick { note: "No ST-LINK at the server".into(), ..Default::default() },
+        },
+        Err(_) => AutoPick { note: "ST-LINK server not reachable".into(), ..Default::default() },
+    }
 }
 
 pub fn pick(tcp: bool, host: &str, port: u16) -> AutoPick {

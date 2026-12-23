@@ -162,6 +162,18 @@ static bool jtag_libusb_match_serial(struct libusb_device_handle *device,
 	return match;
 }
 
+/* strtt-gui: serial number of the ST-LINK that was opened last (USB or ST-LINK server), so the GUI
+ * can show which one "Automatic" really uses */
+static char strtt_opened[64];
+void strtt_set_opened_serial(const char *serial)
+{
+	snprintf(strtt_opened, sizeof(strtt_opened), "%s", serial ? serial : "");
+}
+const char *strtt_opened_serial(void)
+{
+	return strtt_opened;
+}
+
 int jtag_libusb_open(const uint16_t vids[], const uint16_t pids[],
 					 struct libusb_device_handle **out,
 					 adapter_get_alternate_serial_fn adapter_get_alternate_serial)
@@ -209,6 +221,12 @@ int jtag_libusb_open(const uint16_t vids[], const uint16_t pids[],
 		}
 
 		/* Success. */
+		unsigned char opened[64] = {0};
+		if (dev_desc.iSerialNumber)
+			libusb_get_string_descriptor_ascii(libusb_handle, dev_desc.iSerialNumber, opened, sizeof(opened) - 1);
+		char *fixed = adapter_get_alternate_serial ? adapter_get_alternate_serial(libusb_handle, &dev_desc) : NULL;
+		strtt_set_opened_serial(fixed ? fixed : (const char *)opened);
+		free(fixed);
 		*out = libusb_handle;
 		retval = ERROR_OK;
 		serial_mismatch = false;

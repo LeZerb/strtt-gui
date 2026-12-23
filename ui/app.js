@@ -617,7 +617,8 @@ listen("rtt-stats", (ev) => {
 });
 listen("rtt-log", (ev) => push({ kind: "log", ts: Date.now(), level: ev.payload.level, text: ev.payload.text }));
 listen("rtt-status", (ev) => {
-  const { state, attempt, message } = ev.payload;
+  const { state, attempt, message, serial } = ev.payload;
+  connSerial = state === "connected" ? serial || "" : "";
   let text = message;
   if (state === "connecting") text = `Connecting … (attempt ${attempt})`;
   if (state === "waiting") text = `Disconnected, attempt ${attempt} in ${$("retryMs").value} ms`;
@@ -924,7 +925,7 @@ function renderDdList() {
     it.dataset.serial = value;
     it.addEventListener("click", () => { setDd(value); closeDd(); if (value === "manual") $("manualSerial").focus(); });
     if (value === "auto") {
-      it.addEventListener("mouseenter", () => showAutoPick(it));
+      it.addEventListener("mouseenter", showAutoPick);
       it.addEventListener("mouseleave", clearAutoPick);
     } else {
       it.addEventListener("mouseenter", () => { if (p) showCard(p, it); });
@@ -962,31 +963,52 @@ function renderDdList() {
 // ---------------------------------------------------------------------------
 // Nicknames (stored in strtt-gui-nicknames.json, same folder as the settings)
 // ---------------------------------------------------------------------------
-// "Automatic": ask the core which probe it would pick and highlight it
+// "Automatic": which probe is it? While connected the one in use, otherwise ask the core which one
+// it would pick. autoState = {serial, text} is kept while "Automatic" is hovered, so that a new
+// check (the list is rebuilt when it is refreshed) shows the last result until it has a new one.
 let autoSeq = 0;
-let autoState = null; // {serial, text} while "Automatic" is hovered
-async function showAutoPick(it) {
+let autoState = null;
+let connSerial = ""; // serial number of the ST-LINK in use while connected
+const AUTO_CHECKING = "Checking for ST-LINK";
+const probeBySerial = (sn) => (sn && probes.find((x) => x.serial.toUpperCase() === sn.toUpperCase())) || null;
+
+// Sets autoState; returns false if a newer check or the end of hovering made this one obsolete
+async function checkAuto() {
   const seq = ++autoSeq;
-  const sub = it.querySelector(".sub") || it.appendChild(Object.assign(document.createElement("span"), { className: "sub" }));
-  sub.textContent = "Checking which ST-LINK would be used …";
+  const using = ddValue === "auto" && connState === "connected";
   let r;
-  try { r = await invoke("auto_pick", { tcp: $("tcp").checked, tcpHost: $("tcpHost").value.trim() || "127.0.0.1", tcpPort: +$("tcpPort").value || defaultPort }); }
-  catch (err) { r = { serial: "", used: false, note: String(err) }; }
-  if (seq !== autoSeq || !it.isConnected) return;
-  clearAutoPick(false);
-  if (!r.serial) { sub.textContent = r.note || "No ST-LINK would be found."; autoState = { serial: "", text: sub.textContent }; return; }
-  const p = probes.find((x) => x.serial.toUpperCase() === r.serial.toUpperCase());
-  const name = p ? (nick(p.serial) || short(p.serial)) : short(r.serial);
-  sub.textContent = `Would use: ${name}` + (r.used ? " (in use by another program, the connection would fail)" : "");
-  autoState = { serial: p ? p.serial : "", text: sub.textContent };
-  const target = [...document.querySelectorAll("#ddList .dd-item")].find((x) => p && x.dataset.serial === p.serial);
-  if (target) {
-    target.classList.add("autopick");
-    showCard(p, target);
+  if (using && connSerial) r = { serial: connSerial };
+  else {
+    if (!autoState) { autoState = { serial: "", text: AUTO_CHECKING }; paintAuto(); }
+    try { r = await invoke("auto_pick", { tcp: $("tcp").checked, tcpHost: $("tcpHost").value.trim() || "127.0.0.1", tcpPort: +$("tcpPort").value || defaultPort }); }
+    catch (err) { r = { serial: "", note: String(err) }; }
+    if (seq !== autoSeq) return false;
   }
+  if (!r || !r.serial) { autoState = { serial: "", text: (r && r.note) || "No ST-LINK found" }; return true; }
+  const p = probeBySerial(r.serial);
+  const name = nick(p ? p.serial : r.serial) || short(r.serial);
+  autoState = { serial: p ? p.serial : "", text: using ? `Using: ${name}` : `Would use: ${name}${r.used ? " (in use)" : ""}` };
+  return true;
 }
-function clearAutoPick(bump = true) {
-  if (bump) { autoSeq++; autoState = null; }
+// Show autoState in the open list: the text below "Automatic", and the probe highlighted
+function paintAuto() {
+  const items = [...document.querySelectorAll("#ddList .dd-item")];
+  const it = items.find((x) => x.dataset.serial === "auto");
+  if (!it || !autoState) return null;
+  const sub = it.querySelector(".sub") || it.appendChild(Object.assign(document.createElement("span"), { className: "sub" }));
+  sub.textContent = autoState.text;
+  const target = autoState.serial ? items.find((x) => x.dataset.serial === autoState.serial) : null;
+  for (const x of items) x.classList.toggle("autopick", x === target);
+  return target;
+}
+async function showAutoPick() {
+  if (!(await checkAuto()) || $("ddList").hidden) return;
+  const target = paintAuto();
+  if (target) showCard(probeBySerial(autoState.serial), target);
+}
+function clearAutoPick() {
+  autoSeq++;
+  autoState = null;
   for (const x of document.querySelectorAll("#ddList .autopick")) x.classList.remove("autopick");
 }
 const nickTimers = {};
@@ -1030,32 +1052,44 @@ function syncSelection() {
 
 let probeBusy = false;
 let probeErr = "";
-async function refreshProbes() {
+let serverListAt = 0;
+let probeSource = ""; // where the list came from: "usb" or the server's address
+// The ST-LINKs that a connection can use: via the ST-LINK server (stlink-forward on Android) its
+// list, otherwise the ones on USB. The server is asked less often than USB is looked at, unless
+// `now` (the list is opened, or the server setting changed).
+async function refreshProbes(now = false) {
   if (probeBusy) return;
+  const tcp = $("tcp").checked;
+  const tcpHost = $("tcpHost").value.trim() || "127.0.0.1", tcpPort = parseInt($("tcpPort").value, 10) || defaultPort;
+  const source = tcp ? `${tcpHost}:${tcpPort}` : "usb";
+  if (tcp && !now && source === probeSource && Date.now() - serverListAt < 7500) return;
   probeBusy = true;
+  if (source !== probeSource) { probes = []; probeErr = ""; probeSource = source; } // not another server's
   try {
-    probes = await invoke("list_stlinks");
+    probes = await invoke("list_stlinks", { tcp, tcpHost, tcpPort });
     probeErr = "";
     syncSelection();
   } catch (err) {
     // keep the last list and selection; report a failure only once
     if (String(err) !== probeErr) sysLog("error", "ST-LINK search failed: " + err);
     probeErr = String(err);
-  } finally { probeBusy = false; }
+  } finally { probeBusy = false; if (tcp) serverListAt = Date.now(); }
   $("ddLabel").textContent = ddLabel();
   if (!$("ddList").hidden) renderDdList();
   if (cardFor) {
-    const p = probes.find((x) => x.serial === cardFor.serial && x.details.at(-1)?.[1] === cardFor.details.at(-1)?.[1]);
+    // (without a serial number, the USB location in the last detail tells them apart)
+    const p = probes.find((x) => x.serial === cardFor.serial && (x.serial || x.details.at(-1)?.[1] === cardFor.details.at(-1)?.[1]));
     // don't rebuild the card while the nickname is being typed
     if (p) { if (document.activeElement?.id !== "nickname") fillCard(p); } else hideCard();
   }
 }
 
 function openDd() {
+  leaveField(true);
   renderDdList();
   $("ddList").hidden = false;
   fitDropdown($("ddList"), $("ddBtn"));
-  refreshProbes();
+  refreshProbes(true);
 
 }
 function closeDd() {
@@ -1121,7 +1155,51 @@ function showCard(p, anchor) {
   f.style.top = `${a.top - 8}px`;
   clampFixed(f); // small window: move it left/up as needed, it scrolls if it is still too large
 }
+
+// Pointing at the closed ST-LINK field shows the card of the selected entry, as pointing at that
+// entry in the open list does. It goes when the pointer leaves the field and the card.
+let fieldTimer = null, fieldCard = false, fieldSeq = 0;
+function enterField() {
+  clearTimeout(fieldTimer);
+  if (!$("ddList").hidden || (fieldCard && !$("flyout").hidden)) return;
+  fieldTimer = setTimeout(async () => {
+    const seq = ++fieldSeq;
+    if (ddValue === "auto" && !(await checkAuto())) return;
+    if (seq !== fieldSeq || !$("ddList").hidden) return;
+    const p = probeBySerial(ddValue === "auto" ? autoState.serial : selectedSerial());
+    if (!p) return;
+    const b = $("ddBtn");
+    showCard(p, b);
+    fieldCard = true;
+    // no room beside the settings: below the field, so that the field stays usable
+    const f = $("flyout"), a = b.getBoundingClientRect(), r = f.getBoundingClientRect();
+    if (r.left < a.right && r.top < a.bottom + 4) {
+      f.style.top = `${a.bottom + 4}px`;
+      f.style.maxHeight = `${Math.max(120, window.innerHeight - a.bottom - 4 - EDGE)}px`;
+    }
+  }, 150);
+}
+function leaveField(now = false) {
+  clearTimeout(fieldTimer);
+  fieldSeq++;
+  const hide = () => {
+    if (fieldCard && document.activeElement?.id === "nickname" && !now) return; // being typed
+    if (fieldCard) hideCard();
+    if ($("ddList").hidden) clearAutoPick();
+  };
+  if (now) hide(); else fieldTimer = setTimeout(hide, 400); // time to move on to the card
+}
+for (const id of ["ddBtn", "flyout"]) {
+  // (mouse only: a tap opens the list)
+  $(id).addEventListener("pointerenter", (e) => {
+    if (e.pointerType !== "mouse") return;
+    if (id === "ddBtn") enterField(); else if (fieldCard) clearTimeout(fieldTimer);
+  });
+  $(id).addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && $("ddList").hidden) leaveField(); });
+}
+
 function hideCard() {
+  fieldCard = false;
   $("flyout").hidden = true;
   cardFor = null;
 }
@@ -1203,7 +1281,9 @@ invoke("app_version").then(([v, c]) => { $("appVer").textContent = `${v} · ${c}
   updateForm();
   rerender();
   await loadNicks();
-  await refreshProbes(); // also preselects the last ST-LINK or keeps it as manual serial
+  await refreshProbes(true); // also preselects the last ST-LINK or keeps it as manual serial
+  // another ST-LINK server, or USB instead: a new list
+  for (const id of ["tcp", "tcpHost", "tcpPort"]) $(id).addEventListener("change", () => refreshProbes(true));
   settingsReady = true;
   saveSettings();
   setInterval(refreshProbes, 2500); // follow probes being plugged in and out

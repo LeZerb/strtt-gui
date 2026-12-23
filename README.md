@@ -81,16 +81,19 @@ is plugged into that PC, and the app reaches it over the network:
 
 The ST-LINK server protocol has no password: anyone who can reach that port can use the probe. Only forward it in a
 trusted network, or use an SSH tunnel instead. On Android a crash in the strtt core closes the app (there is no
-separate worker process), and the probe list and info card stay empty.
+separate worker process), and the info card only shows what the server tells: model, serial number and state.
 
 ## Using the program
 
-- **ST-LINK**: drop-down of all connected probes. Hovering an entry opens an info card to the right with
+- **ST-LINK**: drop-down of the probes that can be used: those the ST-LINK server (or `stlink-forward`) offers, or
+  those on USB. If the server doesn't answer, the desktop shows the ones on USB. Hovering an entry opens an info card to the right with
   everything that can be read without opening the probe: model, serial number, VID:PID, USB revision,
   driver and version, USB location, virtual COM port, drive and volume label, firmware version and build
   (from DETAILS.TXT), board (from MBED.HTM) and USB interfaces. The card stays open until another probe is
-  hovered (or ×, Esc, click elsewhere). “Automatic” uses the first probe found; hovering it highlights the probe
-  it would pick (asked from the ST-LINK server, or in libusb order for USB). The serial can also be typed in.
+  hovered (or ×, Esc, click elsewhere). Hovering the closed field shows the same card for the selected entry, until
+  the mouse leaves. “Automatic” uses the first probe found; hovering it highlights the probe it would pick (“Would
+  use: …”, asked from the ST-LINK server, or in libusb order for USB), or while connected the one in use (“Using:
+  …”). The serial can also be typed in.
 - **Nicknames**: set in the info card. Saved in `strtt-gui-nicknames.json` (serial → nickname), in the same folder as
   the settings.
   The list shows nickname, otherwise the volume label, otherwise the model note (e.g. “no mass storage”).
@@ -119,7 +122,7 @@ separate worker process), and the probe list and info card stay empty.
 - **Ctrl+B** or ☰ shows/hides the settings. All settings are saved in `strtt-gui-settings.json` (Windows: next to the exe,
   Linux: `~/.config/strtt-gui/`) and restored on start. A chosen ST-LINK follows the probe: while it is attached it is selected in the list,
   when it disappears its serial becomes the manual serial number, and it is selected again when it comes back
-  (the list is checked every 2.5 s).
+  (the list is checked every 2.5 s, at the ST-LINK server every 7.5 s and when the list is opened).
 - Sending: text field (Enter, ↑/↓ history, selectable line ending) and hex field: a digit fills the byte from the right (`a` shows `0a`, then `3` makes it `a3`),
   a space or comma starts the next byte, and the 0s filled in are shown in teal. Only hex digits, space and comma can
   be entered; separators are spaces until a comma is entered, then `, ` everywhere (a typed space too) until the

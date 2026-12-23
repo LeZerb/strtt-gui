@@ -51,7 +51,8 @@ pub struct ConnectConfig {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "t", rename_all = "camelCase")]
 pub enum Event {
-    Connected,
+    /// `serial`: the ST-LINK in use
+    Connected { serial: String },
     Log { level: String, text: String },
     Data { ch: i32, bytes: Vec<u8> },
     Stats { cycle_ms: f64, rx_bytes: u64, tx_bytes: u64 },
@@ -187,7 +188,7 @@ fn run_once(cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<VecDeque<u8>>) ->
         log("strtt", l);
     }
     tx.lock().unwrap().clear();
-    send(&Event::Connected);
+    send(&Event::Connected { serial: core::opened_serial() });
 
     let mut last_data = Instant::now();
     let mut stats_at = Instant::now();
@@ -251,7 +252,8 @@ fn run_once(cfg: &ConnectConfig, stop: &AtomicBool, tx: &Mutex<VecDeque<u8>>) ->
 /// STRTT_GUI_DEMO=crash makes the worker crash after a few seconds.
 #[cfg(not(windows))]
 fn run_demo(stop: &AtomicBool, tx: &Mutex<VecDeque<u8>>) -> (bool, Option<String>) {
-    send(&Event::Connected);
+    let serial = crate::stlink::list().into_iter().map(|p| p.serial).find(|s| !s.is_empty()).unwrap_or_default();
+    send(&Event::Connected { serial });
     log("info", "Demo target.");
     let crash = std::env::var("STRTT_GUI_DEMO").map(|v| v == "crash").unwrap_or(false);
     let start = Instant::now();
