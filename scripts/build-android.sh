@@ -36,6 +36,11 @@ find gen/android/buildSrc -name BuildTask.kt -exec sed -i \
   -e 's|listOf("run", "--", "tauri", "android"|listOf("--yes", "@tauri-apps/cli@2", "android"|' {} +
 # Our MainActivity keeps the app clear of the status and navigation bars (see the file)
 cp "$ROOT/packaging/android/MainActivity.kt" gen/android/app/src/main/java/de/bridge/strttgui/MainActivity.kt
+# The app targets Android 17 (API 37): from there an app may only reach the local network (the PC
+# with stlink-forward) with the ACCESS_LOCAL_NETWORK permission, which MainActivity asks for
+manifest=gen/android/app/src/main/AndroidManifest.xml
+grep -q ACCESS_LOCAL_NETWORK "$manifest" || sed -i \
+  's|\(<uses-permission android:name="android.permission.INTERNET" />\)|\1\n    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />|' "$manifest"
 LIBUSB_DIR_aarch64_linux_android="$PREFIX" "${CLI[@]}" android build --apk --target aarch64
 
 # Sign (Tauri builds an unsigned release APK)

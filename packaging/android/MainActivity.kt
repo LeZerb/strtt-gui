@@ -1,6 +1,8 @@
 // Replaces the MainActivity.kt that "tauri android init" generates (copied by scripts/build-android.sh).
 package de.bridge.strttgui
 
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import androidx.activity.enableEdgeToEdge
@@ -21,5 +23,14 @@ class MainActivity : TauriActivity() {
       v.setPadding(i.left, i.top, i.right, i.bottom)
       WindowInsetsCompat.CONSUMED
     }
+    // Android 17 and later: reaching the PC on the local network (stlink-forward) needs the
+    // "Nearby devices" permission; without it a connection attempt just times out
+    if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+      requestPermissions(arrayOf(LOCAL_NETWORK), 1)
+    }
+  }
+
+  companion object {
+    const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
   }
 }

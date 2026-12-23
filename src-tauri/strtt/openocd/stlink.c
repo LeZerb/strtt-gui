@@ -40,6 +40,7 @@
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <sys/select.h>
+#include <poll.h>
 #endif
 
 #include "helper_bits.h"
@@ -986,7 +987,9 @@ void strtt_tcp_abort(int on)
 	strtt_tcp_abort_flag = on;
 }
 
-/* 1: fd is ready (readable, or writable with `for_write`), 0: timeout or aborted, -1: error */
+/* 1: fd is ready (readable, or writable with `for_write`), 0: timeout or aborted, -1: error.
+ * poll() where there is one: select() can't take descriptors above FD_SETSIZE, which an app
+ * process (Android) may well have */
 static int strtt_wait_fd(int fd, bool for_write, int timeout_ms)
 {
 	const int64_t end = timeval_ms() + timeout_ms;
@@ -997,11 +1000,16 @@ static int strtt_wait_fd(int fd, bool for_write, int timeout_ms)
 			return 0;
 		if (left > 100)
 			left = 100;
+#ifdef _WIN32
 		fd_set set;
 		FD_ZERO(&set);
 		FD_SET(fd, &set);
 		struct timeval tv = { 0, (long)left * 1000 };
 		int r = select(fd + 1, for_write ? NULL : &set, for_write ? &set : NULL, NULL, &tv);
+#else
+		struct pollfd pfd = { .fd = fd, .events = for_write ? POLLOUT : POLLIN, .revents = 0 };
+		int r = poll(&pfd, 1, (int)left);
+#endif
 		if (r > 0)
 			return 1;
 		if (r < 0 && errno != EINTR)
@@ -1023,34 +1031,60 @@ static int strtt_set_nonblocking(int fd, bool on)
 #endif
 }
 
-/* connect() that gives up after STRTT_TCP_WAIT_MS or on abort. 0 = connected */
-static int strtt_connect(int fd, const struct sockaddr *addr, int len)
+static int strtt_sock_errno(void)
 {
+#ifdef _WIN32
+	return WSAGetLastError();
+#else
+	return errno;
+#endif
+}
+
+#ifdef __ANDROID__
+#define STRTT_LAN_HINT " On Android 17 and later the app also needs the permission for nearby devices (local network): Settings, Apps, strtt-gui, Permissions."
+#else
+#define STRTT_LAN_HINT ""
+#endif
+
+/* connect() that gives up after STRTT_TCP_WAIT_MS or on abort. 0 = connected. Every failure says
+ * address, port, step and error code, to tell a wrong address from a firewall */
+static int strtt_connect(int fd, const struct sockaddr *addr, int len, int port)
+{
+	const int64_t t0 = timeval_ms();
+	LOG_INFO("connecting to the ST-LINK server at %s:%d", strtt_tcp_host, port);
 	if (strtt_set_nonblocking(fd, true) != 0)
-		return connect(fd, addr, len) == 0 ? 0 : -1;
+	{
+		if (connect(fd, addr, len) == 0)
+			return 0;
+		int e = strtt_sock_errno();
+		LOG_ERROR("cannot connect to the ST-LINK server at %s:%d (connect, error %d: %s)", strtt_tcp_host, port, e, strerror(e));
+		return -1;
+	}
 	int r = connect(fd, addr, len);
 	if (r != 0)
 	{
+		int e = strtt_sock_errno();
 #ifdef _WIN32
-		bool pending = WSAGetLastError() == WSAEWOULDBLOCK;
+		bool pending = e == WSAEWOULDBLOCK;
 #else
-		bool pending = errno == EINPROGRESS;
+		bool pending = e == EINPROGRESS;
 #endif
 		if (!pending)
 		{
-			LOG_ERROR("cannot connect to the ST-LINK server at %s, errno: %s", strtt_tcp_host, strerror(errno));
+			LOG_ERROR("cannot connect to the ST-LINK server at %s:%d (connect, error %d: %s)", strtt_tcp_host, port, e, strerror(e));
 			return -1;
 		}
 		int w = strtt_wait_fd(fd, true, STRTT_TCP_WAIT_MS);
 		if (w <= 0)
 		{
+			e = strtt_sock_errno();
 			if (strtt_tcp_abort_flag)
 				LOG_INFO("connecting to the ST-LINK server stopped");
 			else if (w == 0)
-				LOG_ERROR("no answer from the ST-LINK server at %s within %d s (is the address right, and does a firewall let it through?)",
-						  strtt_tcp_host, STRTT_TCP_WAIT_MS / 1000);
+				LOG_ERROR("no answer from the ST-LINK server at %s:%d within %d s (is that the address and port the forwarder shows, and does a firewall let it through?" STRTT_LAN_HINT ")",
+						  strtt_tcp_host, port, STRTT_TCP_WAIT_MS / 1000);
 			else
-				LOG_ERROR("cannot connect to the ST-LINK server at %s", strtt_tcp_host);
+				LOG_ERROR("cannot connect to the ST-LINK server at %s:%d (waiting, error %d: %s)", strtt_tcp_host, port, e, strerror(e));
 			return -1;
 		}
 		int err = 0;
@@ -1061,11 +1095,12 @@ static int strtt_connect(int fd, const struct sockaddr *addr, int len)
 #endif
 		if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (void *)&err, &elen) != 0 || err != 0)
 		{
-			LOG_ERROR("cannot connect to the ST-LINK server at %s: %s", strtt_tcp_host,
-					  err ? strerror(err) : "error");
+			LOG_ERROR("cannot connect to the ST-LINK server at %s:%d (after %d ms, error %d: %s)", strtt_tcp_host, port,
+					  (int)(timeval_ms() - t0), err, err ? strerror(err) : "getsockopt failed");
 			return -1;
 		}
 	}
+	LOG_INFO("connected to %s:%d in %d ms", strtt_tcp_host, port, (int)(timeval_ms() - t0));
 	return strtt_set_nonblocking(fd, false) == 0 ? 0 : -1;
 }
 
@@ -1113,7 +1148,7 @@ static int stlink_tcp_send_cmd(void *handle, int send_size, int recv_size, bool 
 			if (strtt_tcp_abort_flag)
 				LOG_INFO("waiting for the ST-LINK server stopped");
 			else if (ready == 0)
-				LOG_ERROR("the ST-LINK server did not answer within %d s", STRTT_TCP_WAIT_MS / 1000);
+				LOG_ERROR("the ST-LINK server at %s did not answer within %d s", strtt_tcp_host, STRTT_TCP_WAIT_MS / 1000);
 			retval = ready == 0 ? ERROR_TIMEOUT_REACHED : ERROR_FAIL;
 			break;
 		}
@@ -4124,7 +4159,7 @@ static int stlink_tcp_open(void *handle, struct hl_interface_param_s *param)
 	}
 
 	/* strtt-gui: with a time limit, and Disconnect can stop it */
-	if (strtt_connect(h->tcp_backend_priv.fd, (const struct sockaddr *)&serv, sizeof(serv)) != 0)
+	if (strtt_connect(h->tcp_backend_priv.fd, (const struct sockaddr *)&serv, sizeof(serv), param->stlink_tcp_port) != 0)
 		return ERROR_FAIL;
 
 	// PH Put the socket in non-blocking mode:

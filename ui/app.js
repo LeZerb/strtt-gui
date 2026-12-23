@@ -535,7 +535,7 @@ async function connect() {
   if (!validate()) { sysLog("error", "Please fix the fields marked in red."); return; }
   const cfg = buildCfg();
   const who = cfg.serial ? `ST-LINK ${cfg.serial}` : "first ST-LINK found";
-  sysLog("info", `Connecting to ${who}${cfg.tcp ? " via ST-LINK server" : ""} …`);
+  sysLog("info", `Connecting to ${who}${cfg.tcp ? ` via the ST-LINK server at ${cfg.tcpHost}:${cfg.tcpPort}` : ""} …`);
   setStatus("connecting", "Connecting …");
   try { await invoke("connect", { cfg }); }
   catch (err) { sysLog("error", String(err)); setStatus("disconnected", "Disconnected"); }
