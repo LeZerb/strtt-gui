@@ -18,6 +18,11 @@
   <span class="spacer"></span>
   <button id="btnConnect" class="btn pri" data-tip="Connect to the selected ST-LINK and, with auto-reconnect on, keep retrying until it works or you click Disconnect.">Connect</button>
   <button id="btnDisconnect" class="btn" disabled data-tip="Close the connection and stop all reconnect attempts.">Disconnect</button>
+  <!-- Only on narrow screens while the settings hide the output (see style.css). Icon: a terminal -->
+  <button id="showOutput" class="icon-btn" aria-label="Show the output"
+    data-tip="Show the output and hide the settings panel (Ctrl+B).">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M7 10l3 2-3 2M12 15h5"/></svg>
+  </button>
 </header>
 
 <div class="layout">

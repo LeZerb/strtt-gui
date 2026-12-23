@@ -39,6 +39,23 @@ code { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-siz
   border-right: 1px solid var(--border); transition: margin-left .18s ease, opacity .18s ease;
 }
 body.collapsed .sidebar { margin-left: -291px; opacity: 0; pointer-events: none; }
+#showOutput { display: none; }
+/* Narrow window: the output would get less than half the width next to the 290 px settings panel
+   (+1 px border), i.e. below 582 CSS px (CSS px don't depend on the screen's dpi), so show either the
+   settings or the output. The burger button on the left toggles as always; while the settings hide
+   the output, a button on the right shows the output. */
+@media (max-width: 581.98px) {
+  .sidebar { width: auto; flex: 1; border-right: none; transition: none; }
+  body.collapsed .sidebar { display: none; }
+  body:not(.collapsed) .main { display: none; }
+  body:not(.collapsed) #showOutput { display: flex; }
+  /* top bar: room for the extra button, the status text gives way first */
+  .topbar { gap: 6px; padding: 8px 6px; }
+  .topbar .btn { padding: 6px 10px; }
+  .status { margin-left: 2px; min-width: 0; }
+  .status .dot { flex: none; }
+  #statusText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px; }
 
 .p { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }

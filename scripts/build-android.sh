@@ -34,6 +34,8 @@ CLI=(npx --yes @tauri-apps/cli@2)
 find gen/android/buildSrc -name BuildTask.kt -exec sed -i \
   -e 's|val executable = """npm""";|val executable = """npx""";|' \
   -e 's|listOf("run", "--", "tauri", "android"|listOf("--yes", "@tauri-apps/cli@2", "android"|' {} +
+# Our MainActivity keeps the app clear of the status and navigation bars (see the file)
+cp "$ROOT/packaging/android/MainActivity.kt" gen/android/app/src/main/java/de/bridge/strttgui/MainActivity.kt
 LIBUSB_DIR_aarch64_linux_android="$PREFIX" "${CLI[@]}" android build --apk --target aarch64
 
 # Sign (Tauri builds an unsigned release APK)

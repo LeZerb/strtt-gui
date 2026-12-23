@@ -611,6 +611,7 @@ function toggleSidebar() {
 }
 
 $("toggleSidebar").addEventListener("click", toggleSidebar);
+$("showOutput").addEventListener("click", toggleSidebar); // phone in portrait (see style.css)
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); toggleSidebar(); }
 });
