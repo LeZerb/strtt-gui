@@ -123,7 +123,11 @@ separate worker process), and the info card only shows what the server tells: mo
   Linux: `~/.config/strtt-gui/`) and restored on start. A chosen ST-LINK follows the probe: while it is attached it is selected in the list,
   when it disappears its serial becomes the manual serial number, and it is selected again when it comes back
   (the list is checked every 2.5 s, at the ST-LINK server every 7.5 s and when the list is opened).
-- Sending: text field (Enter sends, selectable line ending; ↑ goes to the start of the line and from there to the previous
+- Sending: the small field in front of the text field sends every key at once, without a line ending, and shows the last
+  one in teal. Enter sends the selected line ending there; if that is `none`, the selection switches to `\n` until the
+  field is left. The arrow keys are sent as terminals do (↑ `1B 5B 41`, ↓ `1B 5B 42`, → `1B 5B 43`, ← `1B 5B 44`),
+  Backspace as `08`, Tab as `09` and Esc as `1B`; Shift+Tab leaves the field. Pasting doesn't work in it.
+- Text field (Enter sends, selectable line ending; ↑ goes to the start of the line and from there to the previous
   sent text, ↓ to its end and from there to the next one and at last back to the unsent text) and hex field: at the end, a digit fills the byte from the right (`a` shows `0a`, then `3` makes it `a3`)
   and a space or comma starts the next byte. In an existing byte, a digit replaces the one at the cursor and nothing moves;
   a space or comma inserts a `00` there (before the byte if the cursor is at its start, otherwise after it), and the next

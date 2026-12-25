@@ -252,3 +252,8 @@ body.collapsed .flyout { display: none; }
   white-space: pre; overflow: hidden; color: var(--text); pointer-events: none; display: flex; align-items: center;
 }
 .hexshade .fill { color: var(--fill); }
+/* Single-key field: the layer shows the last key sent, the input itself is always empty */
+.keywrap { flex: none; width: 44px; }
+.keywrap input { text-align: center; caret-color: transparent; }
+.keywrap .hexshade { justify-content: center; color: var(--fill); }
+.keywrap.off { opacity: .5; }

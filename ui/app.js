@@ -97,6 +97,7 @@ function saveSettings() {
   if (!settingsReady) return;
   const s = { ver: 3, collapsed: document.body.classList.contains("collapsed"), probe: ddValue };
   for (const el of fields) s[el.dataset.key] = el.type === "checkbox" ? el.checked : el.value;
+  if (eolBefore !== null) s.eol = eolBefore; // only switched for the moment
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     try { await invoke("set_settings", { settings: s }); saveErrShown = false; }
@@ -489,6 +490,7 @@ function setStatus(state, text) {
     : "Connect to the selected ST-LINK and, with auto-reconnect on, keep retrying until it works or you click Disconnect.";
   const canSend = state === "connected";
   for (const id of ["btnSendText", "btnSendHex"]) $(id).disabled = !canSend;
+  $("keyWrap").classList.toggle("off", !canSend); // (not disabled: it keeps the cursor during a reconnect)
 }
 
 function selectedSerial() {
@@ -565,6 +567,7 @@ async function sendBytes(bytes) {
 // Sending: text and hex
 // ---------------------------------------------------------------------------
 const EOL = { crlf: "\r\n", lf: "\n", cr: "\r", none: "" };
+let eolBefore = null; // the line ending to go back to when the single-key field is left, null: not switched
 const history = []; // sent texts, oldest first
 let histPos = null; // the one in the field, null: the unsent text
 let histLines = new Map(); // position -> text as it was left with the arrow keys, until something is sent (never changed in place: undo keeps it)
@@ -681,6 +684,71 @@ $("txText").addEventListener("keydown", (e) => {
     browseHistory(e.key === "ArrowUp");
   }
 });
+// Single-key field: every key goes out at once and stays visible, in teal, until the next one. Only
+// one character at a time gets in, so nothing can be pasted, also not by an on-screen keyboard that
+// types the clipboard's content. Enter sends the selected line ending; if that is "none", the
+// selection switches to \n until the field is left. The keys in KEYS go out as a terminal sends them.
+{
+  const KEYS = { // key -> [what is sent, what the field shows]
+    ArrowUp: ["\x1b[A", "↑"], ArrowDown: ["\x1b[B", "↓"], ArrowRight: ["\x1b[C", "→"], ArrowLeft: ["\x1b[D", "←"],
+    Backspace: ["\b", "⌫"], Tab: ["\t", "⇥"], Escape: ["\x1b", "Esc"],
+  };
+  const el = $("txKey");
+  const composesWords = /Android/i.test(navigator.userAgent);
+  const one = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  let queue = Promise.resolve(); // keeps the keys in order
+  let seen = ""; // the part of the field's text that was handled already
+  function sendKey(text, look) {
+    if (connState !== "connected") return;
+    const bytes = new TextEncoder().encode(text);
+    queue = queue.then(() => sendBytes(bytes));
+    el.placeholder = "";
+    $("txKeyShade").textContent = look;
+  }
+  function empty() { el.value = seen = ""; }
+  // What was added at the end of the field's (invisible) text
+  function take() {
+    const text = el.value, added = text.startsWith(seen) ? text.slice(seen.length) : "";
+    const removed = seen.startsWith(text) ? seen.slice(text.length) : ""; // Backspace while composing
+    seen = text;
+    if (composesWords && [...one.segment(removed)].length === 1) sendKey(...KEYS.Backspace);
+    if ([...one.segment(added)].length === 1) sendKey(added, added === " " ? "␣" : added);
+  }
+  el.addEventListener("beforeinput", (e) => {
+    if (/^insert/.test(e.inputType) && !/^insert(Text|CompositionText)$/.test(e.inputType)) e.preventDefault(); // paste, drop, ...
+  });
+  // On-screen keyboards on Android may compose a whole word: its letters are sent as they come, and
+  // the text stays in the field until the word ends, as emptying it would confuse the keyboard.
+  // Elsewhere composing makes a single character (´ + e = é), which is sent when it is done.
+  el.addEventListener("input", (e) => {
+    if (e.isComposing) { if (composesWords) take(); return; }
+    take();
+    empty();
+  });
+  el.addEventListener("compositionend", () => { take(); empty(); });
+  el.addEventListener("keydown", (e) => {
+    if (e.isComposing && !composesWords) return;
+    const key = Object.hasOwn(KEYS, e.key) && KEYS[e.key];
+    if (key) {
+      // Shift+Tab always leaves the field, Tab only while it can't be sent
+      if (e.ctrlKey || e.altKey || e.metaKey || (e.key === "Tab" && (e.shiftKey || connState !== "connected"))) return;
+      e.preventDefault();
+      sendKey(...key);
+      return;
+    }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (connState !== "connected") return;
+    const eol = $("eol");
+    if (eol.value === "none") { eolBefore = eol.value; eol.value = "lf"; }
+    sendKey(EOL[eol.value], "↵");
+  });
+  el.addEventListener("blur", () => {
+    empty();
+    if (eolBefore !== null) { $("eol").value = eolBefore; eolBefore = null; }
+  });
+  $("eol").addEventListener("input", () => { eolBefore = null; }); // chosen by hand: stays
+}
 // ---------------------------------------------------------------------------
 // Undo and redo for the two send fields, without a limit
 // ---------------------------------------------------------------------------

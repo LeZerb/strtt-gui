@@ -209,6 +209,12 @@
         </div>
       </div>
       <div class="row">
+        <div class="hexwrap keywrap off" id="keyWrap">
+          <div id="txKeyShade" class="hexshade mono" aria-hidden="true"></div>
+          <input id="txKey" class="mono" placeholder="Key" aria-label="Send single keys" spellcheck="false" autocomplete="off"
+            autocapitalize="off" autocorrect="off"
+            data-tip="Sends every key at once while connected, without a line ending, and shows the last one in teal. Enter sends the selected line ending (\n if it is “none”). Arrows, Backspace, Tab and Esc are sent too; Shift+Tab leaves the field. Pasting doesn't work here.">
+        </div>
         <input id="txText" class="grow" placeholder="Text to target … (Enter sends, ↑/↓ history)" spellcheck="false" autocomplete="off"
           data-tip="Text to send to the target (Enter sends). ↑ goes to the start of the line, then to previously sent texts; ↓ to the end, then back to the unsent text.">
         <select id="eol" data-key="eol" data-tip="Line ending appended to every text you send.">
