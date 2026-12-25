@@ -1,6 +1,6 @@
 [package]
 name = "stlink-forward"
-version = "0.1.0"
+version = "0.3.0"
 description = "Makes the local ST-LINK server reachable from the network (e.g. for strtt-gui on Android)"
 edition = "2021"
 license = "GPL-3.0-only"
