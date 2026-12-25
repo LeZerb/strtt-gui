@@ -123,11 +123,21 @@ separate worker process), and the info card only shows what the server tells: mo
   Linux: `~/.config/strtt-gui/`) and restored on start. A chosen ST-LINK follows the probe: while it is attached it is selected in the list,
   when it disappears its serial becomes the manual serial number, and it is selected again when it comes back
   (the list is checked every 2.5 s, at the ST-LINK server every 7.5 s and when the list is opened).
-- Sending: text field (Enter, ↑/↓ history, selectable line ending) and hex field: a digit fills the byte from the right (`a` shows `0a`, then `3` makes it `a3`),
-  a space or comma starts the next byte, and the 0s filled in are shown in teal. Only hex digits, space and comma can
-  be entered; separators are spaces until a comma is entered, then `, ` everywhere (a typed space too) until the
-  field is emptied or its whole content replaced, and deleting a byte also deletes the separator in front of it.
+- Sending: text field (Enter sends, selectable line ending; ↑ goes to the start of the line and from there to the previous
+  sent text, ↓ to its end and from there to the next one and at last back to the unsent text) and hex field: at the end, a digit fills the byte from the right (`a` shows `0a`, then `3` makes it `a3`)
+  and a space or comma starts the next byte. In an existing byte, a digit replaces the one at the cursor and nothing moves;
+  a space or comma inserts a `00` there (before the byte if the cursor is at its start, otherwise after it), and the next
+  digits replace its two. Backspace and Delete remove whole bytes. At a separator, the
+  first press takes out only the separator and the next one the byte; if the cursor moves away instead, the separator
+  comes back. Digits filled in by the app are shown in teal. Only hex
+  digits, space and comma can be entered; separators are spaces until a comma is entered, then `, ` everywhere (a typed
+  space too) until the field is emptied or its whole content replaced.
   Pasted text is cleaned up the same way (`0x01,0xA0` becomes `01, A0`, `01A0FF` becomes `01 A0 FF`).
+  **Undo and redo** (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z, or the two buttons above Send) work in these two fields without a
+  limit, character by character. Both share one history in the order of the changes. Every visible change
+  is a step, also sending, going to another sent text and a separator taken out or coming back, but moving the cursor isn't. Undo and
+  redo leave the cursor where it is in the content (behind what appears right at it) and restore the place among the sent
+  texts. The other input fields have no undo.
   Sent data is shown like received data (same layout, blue). Non-printable bytes appear as a one-character box with
   their two hex digits inside (hover for the value).
   All bytes 0x00–0xFF can be sent.

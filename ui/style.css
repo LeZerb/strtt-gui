@@ -109,6 +109,10 @@ input.invalid { border-color: var(--err); }
 .term .warn { color: var(--warn); }
 .term .error { color: var(--err); }
 .send-panel { flex: none; }
+.send-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.send-head h4 { margin: 0; }
+#undoBtns .btn { display: flex; padding: 4px 12px; }
+#undoBtns .btn:disabled { pointer-events: none; } /* (a click on it doesn't take the cursor out of the field) */
 
 /* ST-LINK selection */
 .dd { position: relative; }

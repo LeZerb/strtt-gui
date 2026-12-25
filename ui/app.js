@@ -565,7 +565,9 @@ async function sendBytes(bytes) {
 // Sending: text and hex
 // ---------------------------------------------------------------------------
 const EOL = { crlf: "\r\n", lf: "\n", cr: "\r", none: "" };
-const history = []; let histPos = 0;
+const history = []; // sent texts, oldest first
+let histPos = null; // the one in the field, null: the unsent text
+let histLines = new Map(); // position -> text as it was left with the arrow keys, until something is sent (never changed in place: undo keeps it)
 
 async function sendText() {
   const el = $("txText");
@@ -574,8 +576,10 @@ async function sendText() {
   if (!data.length) return;
   if (await sendBytes(data)) {
     if (text && history[history.length - 1] !== text) history.push(text);
-    histPos = history.length;
+    histPos = null;
+    histLines = new Map();
     el.value = "";
+    edits.record(el);
   }
 }
 
@@ -643,155 +647,418 @@ $("btnCopy").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText([...term.children].filter((d) => !d.classList.contains("hexhead")).map((d) => d.innerText).join("\n")); sysLog("info", "Output copied to the clipboard."); }
   catch (err) { sysLog("error", "Copy failed: " + err); }
 });
+// Sets the selection in a send field and scrolls to it (the browser only does that while typing)
+const measure = document.createElement("canvas").getContext("2d");
+function selectIn(el, start, end) {
+  el.setSelectionRange(start, end);
+  const css = getComputedStyle(el), room = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  measure.font = css.font;
+  const x = measure.measureText(el.value.slice(0, end)).width;
+  if (x < el.scrollLeft) el.scrollLeft = x;
+  else if (x > el.scrollLeft + room) el.scrollLeft = end === el.value.length ? el.scrollWidth : x - room + 2; // (2: the cursor)
+}
+// ↑ moves the cursor to the start of the line, and from there to the previous sent text; ↓ to the end
+// of the line, and from there to the next one, and at last back to the unsent text
+function browseHistory(up) {
+  const el = $("txText");
+  const edge = () => (up ? 0 : el.value.length);
+  if ([el.selectionStart, el.selectionEnd].some((p) => p !== edge())) {
+    selectIn(el, edge(), edge());
+    return;
+  }
+  const unsent = history.length, from = histPos ?? unsent, to = from + (up ? -1 : 1);
+  if (to < 0 || to > unsent) return;
+  histLines = new Map(histLines).set(histPos, el.value);
+  histPos = to === unsent ? null : to;
+  el.value = histLines.get(histPos) ?? history[to] ?? "";
+  selectIn(el, edge(), edge());
+  edits.record(el);
+}
 $("txText").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); if (connState === "connected") sendText(); }
-  else if (e.key === "ArrowUp" && history.length) { e.preventDefault(); histPos = Math.max(0, histPos - 1); e.target.value = history[histPos]; }
-  else if (e.key === "ArrowDown" && history.length) {
-    e.preventDefault(); histPos = Math.min(history.length, histPos + 1); e.target.value = history[histPos] ?? "";
+  else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.isComposing && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    browseHistory(e.key === "ArrowUp");
   }
 });
-// Hex send field. A byte fills from the right: "a" shows 0a, a further "3" makes it a3; a space or
-// comma ends the byte. Only 0-9, a-f, A-F, space and comma get in, one separator at a time, and a
-// comma is followed by a space. Separators are spaces until a comma is entered, then ", " everywhere
-// until the input starts anew. Deleting a whole byte also deletes the separator in front of it. The field works from the text changes ("input" events), not from
-// key presses, so on-screen keyboards that send whole words, pasting and autocomplete work too.
+// ---------------------------------------------------------------------------
+// Undo and redo for the two send fields, without a limit
+// ---------------------------------------------------------------------------
+// One rule: every change to what a send field shows is a step, moving the cursor is not. Both fields
+// share one list, in the order of the changes. Each field describes itself with add(): `look` stands
+// for what it shows (for the hex field that includes which digits are teal), the rest of its state is
+// restored along with it. The cursor is not restored: undo and redo leave it where it is.
 //
-// `raw` is the field's text with a one-digit byte written as that one digit; the field shows it with
-// a leading 0 that the app filled in (drawn in teal by the layer behind the field). A digit typed
-// right after a one-digit byte completes it ("0a" + "3" = "a3").
-const hexInput = (() => {
+// The browser's own undo doesn't work here: it forgets everything when a field's text is set by the
+// app, as the hex field does with every change. It is off in the other input fields too, as it could
+// change the send fields from there, so those have no undo.
+const edits = (() => {
+  // send field -> {get() -> {look, ...}, set(state, sel), settle(): finish a change still going on,
+  //                token: regular expression for the units its text consists of}
+  const fields = new Map();
+  const now = new Map(); // send field -> its state
+  const steps = []; // {el, from, to, rest: length of the text behind the cursor right after the change}
+  let done = 0; // so many of them are in effect, the rest can be redone
+
+  const state = (el) => ({ ...fields.get(el).get(), text: el.value });
+  function add(el, field) {
+    fields.set(el, field);
+    now.set(el, state(el));
+  }
+  // To be called after every change of a field. moved: it only came with moving the cursor; after an
+  // undo that is no step, so that looking around doesn't cost the redo steps.
+  function record(el, { moved = false } = {}) {
+    const from = now.get(el), to = state(el);
+    if (from.look !== to.look && !(moved && done < steps.length)) {
+      steps.splice(done++, Infinity, { el, from, to, rest: el.value.length - el.selectionEnd });
+    }
+    now.set(el, to);
+    update();
+  }
+  // Where a cursor at p in the text of state `from` belongs in the one of state `to`: at the same
+  // place in the content. It only moves along with what appears or disappears before it, and gets
+  // behind what appears right at it. rest: see steps; it tells which of several equal characters
+  // in a row has come or gone.
+  function carry(p, from, to, token, rest = 0) {
+    if (from.histPos !== to.histPos) { // another sent text: nothing to stay at but the column, or the end
+      return p === from.text.length ? to.text.length : Math.min(p, to.text.length);
+    }
+    const split = (text) => text.match(token) ?? [];
+    const a = split(from.text), b = split(to.text), min = Math.min(a.length, b.length);
+    const same = (x, y) => x === y || (x === ", " && y === " ") || (x === " " && y === ", ");
+    let head = 0, tail = 0; // so many units are the same at the start and at the end
+    while (head < min && same(a[head], b[head])) head++;
+    while (tail < min && same(a.at(-1 - tail), b.at(-1 - tail))) tail++;
+    if (head + tail > min) {
+      tail = Math.min(tail, Math.max(min - head, split(to.text.slice(to.text.length - rest)).length));
+      head = min - tail;
+    }
+    let i = 0; // the cursor is in front of unit i, or p characters inside it
+    while (i < a.length && p >= a[i].length) p -= a[i++].length;
+    const j = i >= a.length - tail ? i + b.length - a.length : i <= head ? i : Math.min(i, b.length - tail);
+    return b.slice(0, j).join("").length + Math.min(p, b[j]?.length ?? 0);
+  }
+  // Undo (-1) or redo (1)
+  function go(dir) {
+    for (const field of fields.values()) field.settle?.();
+    let step, near, target;
+    do {
+      const next = steps[dir < 0 ? done - 1 : done];
+      if (!next) break;
+      step = next;
+      done += dir;
+      [near, target] = dir < 0 ? [step.to, step.from] : [step.from, step.to];
+    } while (target.look === now.get(step.el).look); // (it looks like that already, after a `moved` change)
+    if (!step) return;
+    const { el, rest } = step, field = fields.get(el);
+    const sel = [el.selectionStart, el.selectionEnd].map((p) => {
+      p = carry(p, now.get(el), near, field.token); // (they differ after a `moved` change)
+      return carry(p, near, target, field.token, rest);
+    });
+    field.set(target, sel);
+    selectIn(el, ...sel);
+    now.set(el, target);
+    update();
+  }
+  function update() {
+    $("btnUndo").disabled = done === 0;
+    $("btnRedo").disabled = done === steps.length;
+  }
+
+  // From the context menu
+  document.addEventListener("beforeinput", (e) => {
+    if (!/^history/.test(e.inputType)) return;
+    e.preventDefault();
+    if (fields.has(e.target)) go(e.inputType === "historyUndo" ? -1 : 1);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (key !== "z" && (key !== "y" || e.shiftKey)) return;
+    e.preventDefault();
+    if (fields.has(e.target) || !(e.target instanceof HTMLInputElement)) go(key === "z" && !e.shiftKey ? -1 : 1);
+  });
+  // The buttons leave the cursor (and the on-screen keyboard) in the field
+  $("undoBtns").addEventListener("mousedown", (e) => e.preventDefault());
+  $("btnUndo").addEventListener("click", () => go(-1));
+  $("btnRedo").addEventListener("click", () => go(1));
+  update();
+  return { add, record };
+})();
+edits.add($("txText"), {
+  token: /./gsu,
+  get: () => ({ look: $("txText").value, histPos, histLines }),
+  set(state) { $("txText").value = state.look; ({ histPos, histLines } = state); },
+});
+$("txText").addEventListener("input", (e) => edits.record(e.target));
+
+// Hex send field, always shown as whole bytes with one separator between them. Only 0-9, a-f, A-F,
+// space and comma get in.
+// - At the end, a byte fills from the right: "a" shows 0a, a further "3" makes it a3, and a space or
+//   comma ends it.
+// - In an existing byte, a digit replaces the one at the cursor and nothing moves. A space or comma
+//   inserts a 00 there (before the byte if the cursor is at its start, otherwise after it).
+// - Backspace and Delete remove a whole byte with its separator, if the cursor is in the byte or directly
+//   behind (Backspace) or in front of it (Delete). At a separator between two bytes, the first press
+//   takes out the separator and the next one the byte. If something else happens instead (the cursor
+//   moves away, the field is left or sent), the separator comes back: see `gap`.
+// Digits the app filled in are drawn in teal by the layer behind the field. Separators are spaces
+// until a comma is entered, then ", " everywhere until the input starts anew (field emptied, or its
+// whole content replaced).
+//
+// The field works from the text changes ("input" events), not from key presses, so on-screen
+// keyboards that send whole words, pasting and autocomplete work too: apply() finds out what was
+// typed or deleted where, does that to `bytes` and writes the field anew.
+(() => {
   const el = $("txHex");
-  let raw = "", shown = "";
-  const HEX = /[0-9a-f]/i;
-  const tokens = (r) => [...r.matchAll(/[0-9a-f]+/gi)].map((m) => ({ at: m.index, len: m[0].length }));
-  const show = (r) => r.replace(/(^|[^0-9a-f])([0-9a-f])(?![0-9a-f])/gi, "$10$2");
-  // positions: raw -> shown (one extra 0 in front of each one-digit byte that starts before `i`)
-  const toShown = (r, i) => i + tokens(r).filter((t) => t.len === 1 && t.at < i).length;
-  // shown -> raw (the added 0 maps to the start of its byte)
-  const toRaw = (r, d) => {
-    let pos = 0;
-    for (const t of tokens(r)) {
-      if (t.len !== 1) continue;
-      if (d <= t.at + pos) break;
-      if (d === t.at + pos + 1) return t.at; // just after the added 0
-      pos++;
-    }
-    return Math.min(d - pos, r.length);
-  };
-  // The field's separator style, ", " or " ": the separator typed last decides for the whole field
-  // (see apply)
-  let sep = " ";
-  // Clean up raw text and move the cursor along: bytes of at most two digits (a longer run is split
-  // into pairs from the left), every separator in the field's style
-  function normalize(r, cur) {
-    let out = "", c = -1;
-    for (const m of r.matchAll(/[0-9a-f]+|[^0-9a-f]+/gi)) {
-      const t = m[0], a = m.index, b = a + t.length;
-      if (cur === a && c < 0) c = out.length;
-      if (HEX.test(t[0])) {
-        for (let k = 0; k < t.length; k += 2) {
-          if (k) out += sep;
-          if (cur > a + k && cur <= Math.min(a + k + 2, b) && c < 0) c = out.length + (cur - a - k);
-          out += t.slice(k, k + 2);
-        }
-      } else {
-        if (!out) { if (cur > a && cur <= b && c < 0) c = 0; continue; } // no separator in front
-        out += sep;
-        if (cur > a && cur <= b && c < 0) c = out.length;
-      }
-    }
-    return { raw: out, cur: c < 0 ? out.length : c };
-  }
-  // Layer behind the (transparent) text of the field: the same text, with the filled-in 0s in teal
   const shade = $("txHexShade");
-  function paint() {
-    shade.replaceChildren();
-    let last = 0;
-    for (const m of raw.matchAll(/(^|[^0-9a-f])([0-9a-f])(?![0-9a-f])/gi)) {
-      const at = toShown(raw, m.index + m[1].length);
-      shade.append(shown.slice(last, at));
-      const z = document.createElement("span");
-      z.className = "fill";
-      z.textContent = "0";
-      shade.append(z);
-      last = at + 1;
-    }
-    shade.append(shown.slice(last));
-    shade.scrollLeft = el.scrollLeft;
+  const HEX = /[0-9a-f]/i;
+  let bytes = []; // {d: "0a", fill: [first digit filled in by the app, second one]}
+  let sep = " ";
+  let trail = false; // a separator after the last byte: the next digit starts a new byte
+  let shown = "";
+  // Set by the last change and only valid while the cursor (`at`) has not moved since:
+  let entry = null; // byte whose first digit was just typed, the next one completes it
+  let comma = false; // a comma just inserted a 00: a space typed after it out of habit is ignored
+  let at = 0;
+  // The separator in front of byte gap.i is taken out, until the cursor moves. Only the shown text is
+  // without it; gap.o tells where the cursor was: 0 behind the separator, 2 before it. The cursor is
+  // in its place, but after an undo or redo it can be anywhere.
+  let gap = null;
+  let stay = [0, 0]; // the selection since the last change
+
+  // Cursor position <-> byte index and offset in it (0-2). Inside ", " counts as the next byte's
+  // start; index bytes.length is the end behind a trailing separator.
+  const width = () => 2 + sep.length;
+  const pos = (i, o) => i * width() + o;
+  function locate(p) {
+    const i = Math.floor(p / width()), o = p % width();
+    return o > 2 ? { i: i + 1, o: 0 } : { i, o };
   }
-  const follow = () => { shade.scrollLeft = el.scrollLeft; };
-  for (const ev of ["scroll", "select", "keyup", "pointerup", "focus", "blur"]) el.addEventListener(ev, follow);
-  document.addEventListener("selectionchange", () => { if (document.activeElement === el) follow(); });
-  function set(r, cur) {
-    raw = r;
-    shown = el.value = show(r);
-    const d = toShown(r, cur);
-    if (document.activeElement === el) el.setSelectionRange(d, d);
-    paint();
+  const gapAt = () => pos(gap.i - 1, 2); // the gap's place in the shown text
+  const write = () => bytes.map((b, i) => (i && gap?.i !== i ? sep : "") + b.d).join("") + (trail ? sep : "");
+  // Bytes with a digit in [a, b) of the shown text, as [first, last + 1)
+  function touched(a, b) {
+    const hit = bytes.map((_, i) => i).filter((i) => pos(i, 0) < b && pos(i, 2) > a);
+    return hit.length ? [hit[0], hit.at(-1) + 1] : null;
+  }
+  const typedByte = (c) => ({ d: "0" + c, fill: [true, false] });
+  const parse = (s) => (s.match(/[0-9a-f]{1,2}/gi) || []).map((t) => (t.length === 2 ? { d: t, fill: [false, false] } : typedByte(t)));
+
+  // The following change `bytes` and return the new cursor as {i, o}
+  function remove(from, to, forward) {
+    if (to >= bytes.length) trail = false;
+    bytes.splice(from, to - from);
+    if (forward && from < bytes.length) return { i: from, o: 0 };
+    return from ? { i: from - 1, o: 2 } : { i: 0, o: 0 };
+  }
+  function typeDigit(c, { i, o }) {
+    comma = false;
+    const last = bytes.length - 1, b = bytes[i];
+    if (b && o === 2 && (entry === i || (i === last && b.fill[0] && !b.fill[1]))) {
+      bytes[i] = { d: b.d[1] + c, fill: [false, false] };
+      entry = null;
+      return { i, o: 2 };
+    }
+    entry = null;
+    if (i > last || (i === last && o === 2)) {
+      trail = false;
+      bytes.push(typedByte(c));
+      entry = last + 1;
+      return { i: last + 1, o: 2 };
+    }
+    if (o === 2) { i++; o = 0; } // on into the next byte
+    const d = [...bytes[i].d], fill = [...bytes[i].fill];
+    d[o] = c;
+    fill[o] = false;
+    bytes[i] = { d: d.join(""), fill };
+    return { i, o: o + 1 };
+  }
+  function typeSeparator(c, { i, o }) {
+    const last = bytes.length - 1, habit = comma && c === " ";
+    entry = null;
+    comma = false;
+    if (c === ",") sep = ", ";
+    if (last < 0 || habit) return { i, o };
+    if (i > last || (i === last && o === 2)) { trail = true; return { i: last + 1, o: 0 }; }
+    if (o) i++;
+    bytes.splice(i, 0, { d: "00", fill: [true, true] });
+    comma = c === ",";
+    return { i, o: 0 };
+  }
+  // Pasted bytes are inserted as they are
+  function insert(text, { i, o }) {
+    const add = parse(text), idx = Math.min(o ? i + 1 : i, bytes.length);
+    if (text.includes(",")) sep = ", ";
+    if (idx === bytes.length) trail = /[ ,]$/.test(text);
+    bytes.splice(idx, 0, ...add);
+    return trail && idx + add.length === bytes.length ? { i: bytes.length, o: 0 } : { i: idx + add.length - 1, o: 2 };
+  }
+
+  function show(cur) {
+    if (!bytes.length) { trail = false; sep = " "; cur = { i: 0, o: 0 }; } // emptied: starts anew
+    shown = el.value = write();
+    at = Math.min(pos(cur.i, cur.o), shown.length);
+    stay = [at, at];
+    if (document.activeElement === el) el.setSelectionRange(at, at);
+    // Layer behind the (transparent) text of the field: the same text, with the filled-in digits in teal
+    // (in one span: the layer is a flex box, which would drop a space on its own)
+    const text = document.createElement("span");
+    bytes.forEach((b, i) => {
+      if (i && gap?.i !== i) text.append(sep);
+      for (const k of [0, 1]) {
+        text.append(b.fill[k] ? Object.assign(document.createElement("span"), { className: "fill", textContent: b.d[k] }) : b.d[k]);
+      }
+    });
+    if (trail) text.append(sep);
+    shade.replaceChildren(text);
+    updateHexInfo();
+    follow();
     requestAnimationFrame(follow); // the field scrolls to the cursor after this
   }
+  function follow() { shade.scrollLeft = el.scrollLeft; }
+  for (const ev of ["scroll", "select", "keyup", "pointerup", "focus", "blur"]) el.addEventListener(ev, follow);
+  document.addEventListener("selectionchange", () => { if (document.activeElement === el) follow(); });
+
+  // Takes out the separator in front of byte i / puts it back, with the cursor staying where it is
+  function openGap(i, o) {
+    gap = { i, o };
+    show({ i: i - 1, o: 2 });
+    edits.record(el);
+  }
+  function closeGap() {
+    if (!gap) return;
+    const { i, o } = gap, place = gapAt(), [a, b] = [el.selectionStart, el.selectionEnd];
+    gap = null;
+    show({ i, o: 0 });
+    if (a === b && a === place) selectIn(el, ...(o ? [a, a] : [at, at]));
+    else selectIn(el, a >= place ? a + sep.length : a, b > place ? b + sep.length : b);
+    at = -1; // (nothing goes on from here)
+    edits.record(el, { moved: true });
+  }
+  // The cursor has moved
+  const checkGap = () => { if (gap && !composing && (el.selectionStart !== stay[0] || el.selectionEnd !== stay[1])) closeGap(); };
+  document.addEventListener("selectionchange", checkGap);
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter") closeGap(); else checkGap(); });
+  el.addEventListener("blur", closeGap);
+
   // On-screen keyboards often compose a whole word (the text is not final until it ends): leave the
   // field alone meanwhile and apply the word as one change when it is done
   let composing = false;
-  // the whole content selected when the change began (select all, then type or paste)
-  let replacingAll = false;
-  el.addEventListener("beforeinput", () => {
-    if (!composing) replacingAll = el.value !== "" && el.selectionStart === 0 && el.selectionEnd === el.value.length;
-  });
-  el.addEventListener("compositionstart", () => {
-    composing = true;
-    replacingAll = el.value !== "" && el.selectionStart === 0 && el.selectionEnd === el.value.length;
-  });
-  el.addEventListener("compositionend", (e) => { composing = false; apply(e); });
-  el.addEventListener("input", (e) => { if (!composing && !e.isComposing) apply(e); });
-  function apply(e) {
-    const now = el.value;
-    if (now === shown) return;
-    const all = replacingAll;
-    replacingAll = false;
-    // what changed, in the shown text: [p, oldEnd) was replaced by `ins`
-    let p = 0;
-    while (p < shown.length && p < now.length && shown[p] === now[p]) p++;
-    let s = 0;
-    while (s < shown.length - p && s < now.length - p && shown[shown.length - 1 - s] === now[now.length - 1 - s]) s++;
-    const rp = toRaw(raw, p), re = toRaw(raw, shown.length - s);
-    const ins = now.slice(p, now.length - s).replace(/0x/gi, "").replace(/[^0-9a-f ,]/gi, "");
-    let r = raw.slice(0, rp) + ins + raw.slice(re), cur = rp + ins.length;
-    // Deleting a filled-in 0 (Delete in front of it, Backspace after it) deletes its one-digit byte
-    let gone = raw.slice(rp, re);
-    if (!ins && rp === re && now.length < shown.length && HEX.test(raw[rp] || "")) {
-      gone = raw[rp];
-      r = raw.slice(0, rp) + raw.slice(rp + 1);
-      cur = rp;
+  let before = null; // the selection when the change began: [start, end]
+  const note = () => { before = [el.selectionStart, el.selectionEnd]; };
+  el.addEventListener("beforeinput", () => { if (!composing) note(); });
+  el.addEventListener("compositionstart", () => { composing = true; note(); });
+  el.addEventListener("compositionend", () => { composing = false; apply("", true); });
+  el.addEventListener("input", (e) => { if (!composing && !e.isComposing) apply(e.inputType || "", false); });
+  // What changed in the shown text: [a, b) was replaced by `ins`. The text alone doesn't always tell
+  // where ("0" typed into "00"), so the selection from before the change decides if it fits.
+  function findChange(now, composed) {
+    const grown = now.length - shown.length;
+    const fits = (a, b) => {
+      const end = b + grown;
+      return a >= 0 && b <= shown.length && end >= a && now.slice(0, a) === shown.slice(0, a) && now.slice(end) === shown.slice(b)
+        ? { a, b, ins: now.slice(a, end) } : null;
+    };
+    if (before) {
+      const [a, b] = before;
+      let c = null;
+      if (a !== b) c = composed && (a > 0 || b < shown.length) ? null : fits(a, b); // (a composed word may be selected as a whole)
+      else if (grown > 0) c = fits(a, a);
+      else if (grown < 0) c = fits(a + grown, a) || fits(a, a - grown);
+      if (c) return c;
     }
-    // Deleting (part of) a separator between two bytes: bytes always stay separated, so the
-    // separator stays and the cursor moves over it
-    // Spaces by default; once a comma is typed or pasted, every separator is ", " and stays so (a
-    // typed space gives ", " too) until the input starts anew: the whole content replaced at once
-    // (then the new text decides) or the field emptied
-    if (all && now !== "") sep = now.includes(",") ? ", " : " ";
-    else if (ins.includes(",")) sep = ", ";
-    if (!ins && gone && /^[ ,]+$/.test(gone)) {
-      const left = raw.slice(0, rp).replace(/[ ,]+$/, ""), right = raw.slice(re).replace(/^[ ,]+/, "");
-      if (left && !right) { r = left; cur = left.length; } // a separator at the end just goes
-      else if (left && right) {
-        r = left + " " + right;
-        cur = e.inputType === "deleteContentForward" ? left.length + 1 : left.length;
-      }
-    }
-    // Deleting a whole byte at the end takes the separator in front of it along ("a3 0b" -> "a3",
-    // "a3, 0b" -> "a3"): only a separator just typed stays, so the next byte can be started. (In the
-    // middle, the two separators left around the gap become one in normalize.)
-    if (!ins && /[0-9a-f]/i.test(gone) && tokens(r).length < tokens(raw).length && /^[ ,]*$/.test(r.slice(cur))) {
-      r = r.replace(/[ ,]+$/, "");
-      cur = Math.min(cur, r.length);
-    }
-    if (!/[0-9a-f]/i.test(r)) sep = " "; // emptied: starts anew
-    const n = normalize(r, cur);
-    set(n.raw, n.cur);
-    updateHexInfo();
+    let a = 0, s = 0;
+    while (a < shown.length && a < now.length && shown[a] === now[a]) a++;
+    while (s < shown.length - a && s < now.length - a && shown.at(-1 - s) === now.at(-1 - s)) s++;
+    return { a, b: shown.length - s, ins: now.slice(a, now.length - s) };
   }
-  return { reset: () => { raw = shown = el.value; sep = raw.includes(",") ? ", " : " "; paint(); } };
+  function apply(type, composed) {
+    let { a, b, ins } = findChange(el.value, composed);
+    const selected = before && before[0] !== before[1];
+    let caret = before && !selected ? before[0] : null;
+    before = null;
+    if (a === b && !ins) return;
+    if (gap && (selected || (caret === null ? a !== gapAt() && b !== gapAt() : caret !== gapAt()))) {
+      // A change somewhere else than at the gap: the separator is back first
+      const place = gapAt();
+      [a, b, caret] = [a, b, caret].map((p) => (p !== null && p > place ? p + sep.length : p));
+      gap = null;
+      shown = write();
+    }
+    const pasted = /^insertFrom/.test(type);
+    let text = (pasted ? ins.replace(/0x/gi, "") : ins).replace(/[^0-9a-f ,]/gi, "");
+    const hit = a < b ? touched(a, b) : null;
+    if (a !== at) { entry = null; comma = false; }
+    let cur = locate(a);
+
+    if (gap) {
+      const { i } = gap;
+      gap = null;
+      if (!ins) cur = /Forward$/.test(type) || caret === a ? remove(i, i + 1, true) : remove(i - 1, i, false);
+      else {
+        cur = { i, o: 0 };
+        // A separator typed here is the one that was taken out
+        const typed = pasted ? "" : text.match(/^[ ,]*/)[0];
+        if (typed.includes(",")) { sep = ", "; comma = true; }
+        text = text.slice(typed.length);
+        if (pasted && HEX.test(text)) cur = insert(text, cur);
+        else if (!pasted) for (const c of text) cur = HEX.test(c) ? typeDigit(c, cur) : typeSeparator(c, cur);
+      }
+    } else if (!ins) {
+      entry = null;
+      comma = false;
+      const forward = !composed && (selected || /Forward$/.test(type) || caret === a);
+      if (hit) cur = remove(...hit, forward);
+      else if (!selected) {
+        // Only (part of) a separator: one between two bytes is taken out for now, one at the end for good
+        const next = locate(b).i;
+        if (next < bytes.length) { openGap(next, forward ? 2 : 0); return; }
+        trail = false;
+        cur = { i: bytes.length - 1, o: 2 };
+      }
+    } else if (!text || (pasted && !HEX.test(text))) {
+      show(locate(b)); // nothing usable was entered
+      edits.record(el, { moved: true }); // (but a separator may have come back)
+      return;
+    } else {
+      const all = shown !== "" && a === 0 && b === shown.length;
+      if (all) { sep = " "; bytes = []; trail = false; cur = { i: 0, o: 0 }; }
+      else if (hit && (hit[1] - hit[0] > 1 || b - a > 1 || pasted || !HEX.test(text[0]))) {
+        // Selected bytes are replaced: the first digit typed starts a new byte in their place
+        const end = hit[1] >= bytes.length;
+        cur = remove(...hit, true);
+        if (end) { trail = bytes.length > 0; cur = { i: bytes.length, o: 0 }; }
+        else if (HEX.test(text[0]) && !pasted) {
+          bytes.splice(hit[0], 0, typedByte(text[0]));
+          text = text.slice(1);
+          entry = hit[0];
+          cur = { i: hit[0], o: 2 };
+        }
+      }
+      if (pasted || (text.length > 2 && !composed && HEX.test(text))) cur = insert(text, cur);
+      else for (const c of text) cur = HEX.test(c) ? typeDigit(c, cur) : typeSeparator(c, cur);
+    }
+    show(cur);
+    edits.record(el);
+  }
+  edits.add(el, {
+    token: /, |./gs,
+    get: () => ({ look: shown + "|" + bytes.map((b) => b.fill.map(Number)).join(), bytes: [...bytes], sep, trail, gap }),
+    set(state, sel) {
+      bytes = [...state.bytes];
+      ({ sep, trail, gap } = state);
+      entry = null;
+      comma = false;
+      show({ i: bytes.length, o: 0 });
+      stay = sel;
+    },
+    settle() {
+      if (!composing) return;
+      composing = false;
+      apply("", true);
+    },
+  });
 })();
 $("txHex").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); if (connState === "connected") sendHex(); }
